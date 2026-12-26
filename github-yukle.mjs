@@ -41,6 +41,17 @@ if (git(['remote', 'get-url', REMOTE]).ok) git(['remote', 'set-url', REMOTE, url
 git(['config', 'http.postBuffer', '524288000']);
 git(['config', 'core.safecrlf', 'false']);
 
+// GitHub sayfasında elle değiştirilmiş README varsa bilgisayardaki hali geçerli sayılır; başka dosya değişmişse durur.
+if (git(['fetch', '-q', REMOTE, 'main']).ok) {
+  const base = git(['merge-base', 'HEAD', 'FETCH_HEAD']).out;
+  if (base && base !== git(['rev-parse', 'FETCH_HEAD']).out) {
+    const other = git(['diff', '--name-only', '--no-renames', '-z', base, 'FETCH_HEAD']).out.split('\0').filter((f) => f && !/^(README|BEN[İI] ?OKU)\.md$/iu.test(f));
+    if (other.length) stop(`GitHub'da şu dosyalar elle değiştirilmiş:\n${other.slice(0, 20).join('\n')}\nHiçbir şey yüklenmedi. Ekran görüntüsünü Claude'a gönderin.`);
+    if (!git(['merge', '-q', '-s', 'ours', '--no-edit', 'FETCH_HEAD']).ok) stop('GitHub\'daki değişiklik birleştirilemedi. Ekran görüntüsünü Claude\'a gönderin.');
+    console.log('GitHub\'da değişen tanıtım yazısı (README) eski haline getiriliyor.');
+  }
+}
+
 // 3. Yazılar: yönetici bilgisi olmayan veritabanı kopyası
 const SRC = path.join('data', 'tirendaz.sqlite');
 const COPY = path.join('kurulum', 'tirendaz.sqlite');
