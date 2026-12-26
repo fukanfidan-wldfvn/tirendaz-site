@@ -10,3 +10,5 @@ data/*.sqlite-shm
 *.log
 mockups/
 tirendaz.wordpress.*.xml
+data/*.bak
+data/flickr-*

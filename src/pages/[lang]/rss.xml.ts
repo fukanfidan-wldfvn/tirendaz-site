@@ -1,4 +1,5 @@
 import type { APIRoute } from 'astro';
+import { notStub } from '../../lib/archive-pages';
 import { getDb } from '../../db/database';
 import { isValidLang, t } from '../../i18n/translations';
 
@@ -17,10 +18,10 @@ export const GET: APIRoute = async ({ params }) => {
   const db = getDb();
 
   const items = db.prepare(`
-    SELECT a.slug, a.title, a.subtitle, a.published_at, a.category, au.name AS author_name
+    SELECT a.slug, a.title, a.subtitle, a.published_at, a.category, COALESCE(NULLIF(a.author_display, ''), au.name) AS author_name
     FROM articles a
     LEFT JOIN authors au ON au.id = a.author_id
-    WHERE a.lang = ? AND a.status = 'published'
+    WHERE a.lang = ? AND a.status = 'published' AND ${notStub('a.')}
     ORDER BY a.published_at DESC, a.id DESC
     LIMIT 30
   `).all(lang) as Array<any>;

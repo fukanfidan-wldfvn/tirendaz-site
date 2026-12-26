@@ -6,12 +6,14 @@ interface Props {
   lang: Lang;
   title: string;
   description?: string;
+  /** Sayfadaki metnin gerçek dili; çevirisi henüz hazır olmayan İngilizce sayfada 'tr' (tarayıcı çeviri önerebilsin) */
+  contentLang?: string;
   canonicalPath?: string;
   alternateLinks?: Partial<Record<Lang, string>>;
   isArticle?: boolean;
   ogImage?: string;
   jsonLd?: Record<string, any>;
-  activeNav?: 'home' | 'articles' | 'videos' | 'news' | 'galleries' | 'publications' | 'authors' | 'about';
+  activeNav?: 'home' | 'articles' | 'videos' | 'news' | 'galleries' | 'publications' | 'books' | 'authors' | 'media' | 'about' | 'archery' | 'dialogues' | 'contact';
 }
 
 const {
@@ -21,24 +23,30 @@ const {
   canonicalPath = `/${lang}/`,
   alternateLinks,
   isArticle = false,
-  ogImage = 'https://www.tirendaz.com/img/tirendaz_logo.png',
+  ogImage = '/images/tirendaz-logo.png',
   jsonLd,
   activeNav = 'home',
+  contentLang = lang,
 } = Astro.props;
 
 const siteUrl = (process.env.SITE_URL || 'https://www.tirendaz.com').replace(/\/$/, '');
 const canonicalUrl = `${siteUrl}${canonicalPath}`;
+// Paylaşım görseli tam adres olmalı; yoksa WhatsApp/Facebook önizlemede resim çıkmaz
+const ogImageUrl = /^https?:/i.test(ogImage) ? ogImage : `${siteUrl}${ogImage.startsWith('/') ? '' : '/'}${ogImage}`;
 ---
 
 <!DOCTYPE html>
-<html lang={lang} data-tone="light">
+<html lang={contentLang} data-tone="light">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>{title}</title>
   <meta name="description" content={description} />
+  <link rel="icon" href="/favicon.ico" sizes="any" />
+  <link rel="icon" type="image/png" href="/images/favicon-192.png" sizes="192x192" />
+  <link rel="apple-touch-icon" href="/images/apple-touch-icon.png" />
   <link rel="canonical" href={canonicalUrl} />
-  {alternateLinks && Object.entries(alternateLinks).map(([l, href]) => (
+  {alternateLinks && Object.entries(alternateLinks).filter(([l]) => (SUPPORTED_LANGS as string[]).includes(l)).map(([l, href]) => (
     <link rel="alternate" hreflang={l} href={`${siteUrl}${href}`} />
   ))}
   <link rel="alternate" hreflang="x-default" href={`${siteUrl}/tr/`} />
@@ -46,16 +54,35 @@ const canonicalUrl = `${siteUrl}${canonicalPath}`;
   <meta property="og:description" content={description} />
   <meta property="og:type" content={isArticle ? 'article' : 'website'} />
   <meta property="og:url" content={canonicalUrl} />
-  <meta property="og:image" content={ogImage} />
+  <meta property="og:image" content={ogImageUrl} />
   <meta name="twitter:card" content="summary_large_image" />
   <meta name="twitter:title" content={title} />
   <meta name="twitter:description" content={description} />
-  <meta name="twitter:image" content={ogImage} />
+  <meta name="twitter:image" content={ogImageUrl} />
   <link rel="alternate" type="application/rss+xml" title={`Tirendâz RSS (${lang.toUpperCase()})`} href={`${siteUrl}/${lang}/rss.xml`} />
-  {jsonLd && <script type="application/ld+json" set:html={JSON.stringify(jsonLd)} />}
+  {jsonLd && <script type="application/ld+json" set:html={JSON.stringify(jsonLd).replace(/</g, '\\u003c')} />}
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,500;0,6..72,600;0,6..72,700;1,6..72,400&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <script is:inline>
+    // Açılmayan görseller: makale içindeyse kutusu gizlenir, kartlarda yer tutucu kapak gösterilir
+    document.addEventListener('error', function (e) {
+      var img = e.target;
+      if (!img || img.tagName !== 'IMG' || img.dataset.fallback) return;
+      // Flickr bazen geç cevap verir: yedek kapağa geçmeden önce iki kez daha dene
+      var tries = Number(img.dataset.tries || 0);
+      if (/flickr\.com\//.test(img.src) && tries < 2) {
+        img.dataset.tries = String(tries + 1);
+        var base = img.src.split('?')[0];
+        setTimeout(function () { img.src = base + '?r=' + (tries + 1); }, tries ? 6000 : 1500);
+        return;
+      }
+      img.dataset.fallback = '1';
+      var fig = img.closest('.inline-figure, .margin-photo-card');
+      if (fig) { fig.style.display = 'none'; return; }
+      img.src = '/images/kapak-yok.svg';
+    }, true);
+  </script>
   <script is:inline>
     (function () {
       try {
@@ -68,6 +95,7 @@ const canonicalUrl = `${siteUrl}${canonicalPath}`;
   </script>
 </head>
 <body>
+  <a class="skip-link" href="#main-content">{lang === 'tr' ? 'İçeriğe geç' : 'Skip to content'}</a>
   <header class="site-header">
     <div class="header-inner">
       <a href={`/${lang}/`} class="brand">
@@ -75,17 +103,36 @@ const canonicalUrl = `${siteUrl}${canonicalPath}`;
         <span class="brand-tag">{t(lang, 'siteTag')}</span>
       </a>
 
-      <nav class="main-nav" aria-label="Ana Menü">
+      <button type="button" class="nav-toggle" aria-controls="mainNav" aria-expanded="false" aria-label={lang === 'tr' ? 'Menüyü aç' : 'Open menu'}>
+        <span class="nav-toggle-bars" aria-hidden="true"><span></span><span></span><span></span></span>
+        <span class="nav-toggle-text">{lang === 'tr' ? 'Menü' : 'Menu'}</span>
+      </button>
+
+      <nav class="main-nav" id="mainNav" aria-label={lang === 'tr' ? 'Ana Menü' : 'Main Menu'}>
         <a href={`/${lang}/`} class={activeNav === 'home' ? 'active' : ''}>{t(lang, 'navHome')}</a>
         <a href={`/${lang}/arama`} class={activeNav === 'articles' ? 'active' : ''}>{t(lang, 'navArticles')}</a>
-        <a href={`/${lang}/videolar`} class={activeNav === 'videos' ? 'active' : ''}>{t(lang, 'navVideos')}</a>
-        <a href={`/${lang}/haberler`} class={activeNav === 'news' ? 'active' : ''}>{t(lang, 'navNews')}</a>
-        <a href={`/${lang}/galeriler`} class={activeNav === 'galleries' ? 'active' : ''}>{t(lang, 'navGalleries')}</a>
-        <a href={`/${lang}/yayinlar`} class={activeNav === 'publications' ? 'active' : ''}>{t(lang, 'navPublications')}</a>
+        <a href={`/${lang}/yazarlar`} class={activeNav === 'authors' ? 'active' : ''}>{t(lang, 'navAuthors')}</a>
+        <a href={`/${lang}/medyada-biz`} class={activeNav === 'media' ? 'active' : ''}>{t(lang, 'navMedia')}</a>
+        <a href={`/${lang}/turk-okculugu`} class={activeNav === 'archery' ? 'active' : ''}>{t(lang, 'navArchery')}</a>
+        <a href={`/${lang}/okculuk-diyaloglari`} class={activeNav === 'dialogues' ? 'active' : ''}>{t(lang, 'navDialogues')}</a>
+        <div class={`nav-drop${['news', 'videos', 'galleries', 'publications', 'books'].includes(activeNav) ? ' has-active' : ''}`}>
+          <a href={`/${lang}/haberler`} class="nav-drop-toggle" aria-haspopup="true">
+            {t(lang, 'navNews')}
+            <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" aria-hidden="true"><path d="m6 9 6 6 6-6"></path></svg>
+          </a>
+          <div class="nav-drop-menu" role="menu">
+            <a href={`/${lang}/haberler`} role="menuitem" class={activeNav === 'news' ? 'active' : ''}>{t(lang, 'navNews')}</a>
+            <a href={`/${lang}/videolar`} role="menuitem" class={activeNav === 'videos' ? 'active' : ''}>{t(lang, 'navVideos')}</a>
+            <a href={`/${lang}/galeriler`} role="menuitem" class={activeNav === 'galleries' ? 'active' : ''}>{t(lang, 'navGalleries')}</a>
+            <a href={`/${lang}/yayinlar`} role="menuitem" class={activeNav === 'publications' ? 'active' : ''}>{t(lang, 'navPublications')}</a>
+            <a href={`/${lang}/onerilen-kitaplar`} role="menuitem" class={activeNav === 'books' ? 'active' : ''}>{t(lang, 'navBooks')}</a>
+          </div>
+        </div>
         <a href={`/${lang}/hakkimizda`} class={activeNav === 'about' ? 'active' : ''}>{t(lang, 'navAbout')}</a>
+        <a href={`/${lang}/iletisim`} class={activeNav === 'contact' ? 'active' : ''}>{t(lang, 'navContact')}</a>
       </nav>
 
-      <div class="lang-pills" aria-label="Dil Seçimi">
+      <div class="lang-pills" aria-label={lang === 'tr' ? 'Dil Seçimi' : 'Language'}>
         {SUPPORTED_LANGS.map((l) => {
           const target = alternateLinks?.[l] || `/${l}/`;
           return (
@@ -103,14 +150,15 @@ const canonicalUrl = `${siteUrl}${canonicalPath}`;
     )}
   </header>
 
-  <slot />
+  <div id="main-content" tabindex="-1"><slot /></div>
 
   <footer class="site-footer">
     <div class="footer-inner">
       <div>© {new Date().getFullYear()} Tirendâz — {t(lang, 'siteTag')}</div>
+      <div class="footer-credit">Designed by Furkan Fidan and Ayberk Savaş</div>
       <div style="display:flex; gap:16px;">
-        <a href={`/${lang}/arama`} style="color:inherit; text-decoration:none;">{t(lang, 'navArticles')}</a>
         <a href={`/${lang}/hakkimizda`} style="color:inherit; text-decoration:none;">{t(lang, 'navAbout')}</a>
+        <a href={`/${lang}/iletisim`} style="color:inherit; text-decoration:none;">{t(lang, 'navContact')}</a>
       </div>
     </div>
   </footer>
@@ -143,11 +191,11 @@ const canonicalUrl = `${siteUrl}${canonicalPath}`;
   </div>
 
   <!-- Instant Ctrl+K Search Palette -->
-  <div id="cmdSearchModal" data-lang={lang} style="display:none; position:fixed; inset:0; z-index:450; background:rgba(16,22,20,0.62); backdrop-filter:blur(4px); align-items:flex-start; justify-content:center; padding:84px 16px 24px;">
+  <div id="cmdSearchModal" data-lang={lang} style="display:none; position:fixed; inset:0; z-index:450; background:rgba(26,16,18,0.62); backdrop-filter:blur(4px); align-items:flex-start; justify-content:center; padding:84px 16px 24px;">
     <div style="width:100%; max-width:620px; background:var(--bg); border:1px solid var(--border); border-radius:12px; box-shadow:0 24px 64px rgba(0,0,0,0.3); overflow:hidden; font-family:var(--font-ui);">
       <div style="display:flex; align-items:center; gap:10px; padding:12px 16px; border-bottom:1px solid var(--border);">
         <span style="color:var(--ink-muted); font-size:17px;">⌕</span>
-        <input id="cmdSearchInput" type="search" placeholder={t(lang, 'searchPlaceholder')} style="flex:1; border:none; outline:none; background:transparent; color:var(--ink); font-size:15px; font-family:inherit;" />
+        <input id="cmdSearchInput" type="search" aria-label={t(lang, 'searchPlaceholder')} autocomplete="off" placeholder={t(lang, 'searchPlaceholder')} style="flex:1; border:none; outline:none; background:transparent; color:var(--ink); font-size:15px; font-family:inherit;" />
         <kbd style="font-size:11px; padding:2px 6px; border:1px solid var(--border); border-radius:4px; color:var(--ink-muted);">ESC</kbd>
       </div>
       <div id="cmdSearchResults" style="max-height:360px; overflow-y:auto; padding:8px;"></div>
@@ -157,7 +205,7 @@ const canonicalUrl = `${siteUrl}${canonicalPath}`;
   <!-- Global Lightbox -->
   <div id="globalLightbox" style="display:none; position:fixed; inset:0; z-index:400; background:rgba(10,13,15,0.9); align-items:center; justify-content:center; flex-direction:column; padding:24px; cursor:zoom-out;">
     <img id="lbImg" src="" alt="" style="max-width:90vw; max-height:78vh; border-radius:6px; box-shadow:0 20px 60px rgba(0,0,0,0.55);" />
-    <div id="lbCap" style="margin-top:14px; color:#E6EAEF; font-family:var(--font-ui); font-size:14px; max-width:720px; text-align:center;"></div>
+    <div id="lbCap" style="font-style:italic; margin-top:14px; color:#E6EAEF; font-family:var(--font-ui); font-size:14px; max-width:720px; text-align:center;"></div>
   </div>
 
   <script is:inline>
@@ -228,6 +276,7 @@ const canonicalUrl = `${siteUrl}${canonicalPath}`;
           openSearch();
         } else if (e.key === 'Escape') {
           closeSearch();
+          if (lb) lb.style.display = 'none';
         }
       });
       if (modal) {
@@ -246,18 +295,85 @@ const canonicalUrl = `${siteUrl}${canonicalPath}`;
               .then(function (r) { return r.json(); })
               .then(function (d) {
                 if (!d.items || d.items.length === 0) {
-                  resBox.innerHTML = '<div style="padding:14px; font-size:13px; color:var(--ink-muted);">Sonuç bulunamadı.</div>';
+                  resBox.innerHTML = '<div style="padding:14px; font-size:13px; color:var(--ink-muted);">' + (curLang === 'tr' ? 'Sonuç bulunamadı.' : 'No results found.') + '</div>';
                   return;
                 }
+                function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]; }); }
                 resBox.innerHTML = d.items.map(function (it) {
-                  return '<a href="/' + curLang + '/makaleler/' + it.slug + '" style="display:block; padding:10px 12px; border-radius:7px; text-decoration:none; color:var(--ink); border-bottom:1px solid var(--border);">' +
-                    '<div style="font-weight:600; font-size:14px;">' + it.title + '</div>' +
-                    '<div style="font-size:12px; color:var(--ink-muted); margin-top:2px;">' + it.category + ' · ' + (it.author_name || 'Tirendâz') + ' · ' + it.published_at + '</div>' +
+                  return '<a href="/' + curLang + '/makaleler/' + encodeURIComponent(it.slug) + '" style="display:block; padding:10px 12px; border-radius:7px; text-decoration:none; color:var(--ink); border-bottom:1px solid var(--border);">' +
+                    '<div style="font-weight:600; font-size:14px;">' + esc(it.title) + '</div>' +
+                    '<div style="font-size:12px; color:var(--ink-muted); margin-top:2px;">' + esc(it.category) + ' · ' + esc(it.author_name || 'Tirendâz') + ' · ' + esc(it.published_at) + '</div>' +
                     '</a>';
                 }).join('');
               });
           }, 220);
         });
+      }
+    })();
+  </script>
+  {lang === 'tr' && (
+    <div id="langOffer" class="lang-offer" role="dialog" aria-label="Language" lang="en" data-en={alternateLinks?.en || '/en/'}>
+      <span>This page is in Turkish. You can read it in English:</span>
+      <a class="lo-primary" id="loEnglish" href={alternateLinks?.en || '/en/'}>English version</a>
+      <a class="lo-secondary" id="loTranslate" href="#" target="_blank" rel="noopener">Translate this page</a>
+      <button class="lo-close" id="loClose" type="button" aria-label="Close">×</button>
+    </div>
+  )}
+  <script is:inline>
+    (function () {
+      // Dokunmatik ekranda "Haberler" menüsü ilk dokunuşta açılır, ikincide sayfaya gider
+      var drop = document.querySelector('.nav-drop');
+      if (drop) {
+        var toggle = drop.querySelector('.nav-drop-toggle');
+        toggle.addEventListener('click', function (e) {
+          if (document.documentElement.classList.contains('nav-mobile')) return;
+          if (window.matchMedia('(hover: none)').matches && !drop.classList.contains('open')) {
+            e.preventDefault();
+            drop.classList.add('open');
+          }
+        });
+        document.addEventListener('click', function (e) { if (!drop.contains(e.target)) drop.classList.remove('open'); });
+      }
+      // Mobil menü (hamburger)
+      var navBtn = document.querySelector('.nav-toggle');
+      var hdr = document.querySelector('.site-header');
+      if (navBtn && hdr) {
+        var mq = window.matchMedia('(max-width: 1000px)');
+        var labelOpen = navBtn.getAttribute('aria-label');
+        var labelClose = !/^\/en(\/|$)/.test(location.pathname) ? 'Menüyü kapat' : 'Close menu';
+        var setOpen = function (open) {
+          hdr.classList.toggle('nav-open', open);
+          navBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
+          navBtn.setAttribute('aria-label', open ? labelClose : labelOpen);
+        };
+        var syncMq = function () {
+          document.documentElement.classList.toggle('nav-mobile', mq.matches);
+          if (!mq.matches) setOpen(false);
+        };
+        syncMq();
+        if (mq.addEventListener) mq.addEventListener('change', syncMq); else mq.addListener(syncMq);
+        navBtn.addEventListener('click', function () { setOpen(!hdr.classList.contains('nav-open')); });
+        document.addEventListener('keydown', function (e) {
+          if (e.key === 'Escape' && hdr.classList.contains('nav-open')) { setOpen(false); navBtn.focus(); }
+        });
+        document.addEventListener('click', function (e) {
+          if (hdr.classList.contains('nav-open') && !hdr.contains(e.target)) setOpen(false);
+        });
+      }
+      // Türkçe bilmeyen ziyaretçiye İngilizce sürüm / çeviri önerisi
+      var offer = document.getElementById('langOffer');
+      if (offer) {
+        var langs = (navigator.languages || [navigator.language || '']).join(',').toLowerCase();
+        var dismissed = false;
+        try { dismissed = localStorage.getItem('tirendaz_lang_offer') === '1'; } catch (e) {}
+        if (!/(^|,)tr/.test(langs) && !dismissed) {
+          var tr = document.getElementById('loTranslate');
+          tr.href = 'https://translate.google.com/translate?sl=tr&tl=en&u=' + encodeURIComponent(location.href);
+          offer.classList.add('show');
+        }
+        var hide = function () { offer.classList.remove('show'); try { localStorage.setItem('tirendaz_lang_offer', '1'); } catch (e) {} };
+        document.getElementById('loClose').addEventListener('click', hide);
+        document.getElementById('loEnglish').addEventListener('click', hide);
       }
     })();
   </script>

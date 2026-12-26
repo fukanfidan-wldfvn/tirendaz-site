@@ -1,0 +1,188 @@
+---
+import BaseLayout from '../../layouts/BaseLayout.astro';
+import { isValidLang, t, type Lang } from '../../i18n/translations';
+
+const langParam = Astro.params.lang;
+if (!isValidLang(langParam)) return Astro.redirect('/tr/onerilen-kitaplar', 302);
+const lang: Lang = langParam;
+const tr = lang === 'tr';
+
+// Yeni kitap eklemek için ilgili bölümün listesine bir satır eklemek yeterli: { t: 'Kitap adı', a: 'Yazar', n: 'kısa not' }
+type Book = { t: string; a?: string; n?: string; ne?: string };
+type Group = { id: string; title: string; titleEn: string; desc: string; descEn: string; books: Book[] };
+
+const GROUPS: Group[] = [
+  {
+    id: 'tarihi-eserler', title: 'Tarihî Okçuluk Eserleri', titleEn: 'Historical Archery Treatises',
+    desc: 'Okçuluğu ustalarının kaleminden anlatan risaleler, kavsnâmeler ve tekke kayıtları.',
+    descEn: 'Treatises, bow books and lodge registers written by the masters of the art.',
+    books: [
+      { t: 'Tezkire-i Rumât', a: 'Kâtib Abdullah Efendi' },
+      { t: 'Kânunnâme-i Rumât', a: 'Kâtib Abdullah Efendi' },
+      { t: 'Kavâidü’r-Remy', a: 'Kâtib Abdullah Efendi', n: 'Ok atıcılığının kuralları', ne: 'The rules of shooting' },
+      { t: 'Fezâil-i Remy', a: 'İbn Rûşen', n: 'Okçuluğun faziletleri', ne: 'The virtues of archery' },
+      { t: 'Telhîs-i Resâilât-ı Rumât', a: 'Mustafa Kânî Bey' },
+      { t: 'Kavsnâme', a: 'Kemankeş Mustafa Efendi' },
+      { t: 'Kavsnâme', a: 'Muhammed bin Yûnus ed-Dervâzî' },
+      { t: 'Minhâcü’r-Rumât', a: 'Mehmed Emin Vahîd Paşa' },
+      { t: 'Kevserü’l-Hayât', a: 'Geyveli Hüseyin Efendi' },
+      { t: 'Okçuluk Risâleleri', a: 'Bâkî, Gelibolulu Mustafa Âlî, Hâfız Mehmed, Berberzâde Mustafa' },
+      { t: 'Okçuluk Risâlesi', a: 'Fethizâde Seyyid Mustafa Efendi' },
+      { t: 'Bahtiyarzâde Okçuluk Risâlesi', n: 'İstanbul Fetih Cemiyeti', ne: 'İstanbul Fetih Cemiyeti' },
+      { t: 'İslambol Okçuları', a: 'Altan Çetin, Abdullah Ergin', n: 'Risâle-i Bahtiyarzâde Hasan Çelebi', ne: 'The treatise of Bahtiyarzâde Hasan Çelebi' },
+      { t: 'Umdetü’l-Mütenâzılîn', a: 'Mehmed bin Şeyh Mustafa' },
+      { t: 'Okçuluğun İlkeleri', a: 'Dr. Mehmet Yastı', n: 'Umdetü’l-Mütenâzılîn üzerine', ne: 'On the Umdetü’l-Mütenâzılîn' },
+      { t: 'Kitâb fî İlmi’n-Nüşşâb', a: 'Kurtuluş Öztopçu', n: 'Memlûk Kıpçakçası, 14. yüzyıl', ne: 'Mamluk Kipchak, 14th century' },
+      { t: 'Okçuluk Sicil Defteri', n: '1093/1682 – 1322/1904 · İstanbul Fetih Cemiyeti', ne: '1093/1682 – 1322/1904 · İstanbul Fetih Cemiyeti' },
+    ],
+  },
+  {
+    id: 'arastirmalar', title: 'Türk Okçuluğu Üzerine Araştırmalar', titleEn: 'Studies on Turkish Archery',
+    desc: 'Yayın yapımından menzil taşlarına, Türk okçuluğunu bugünün gözüyle inceleyen çalışmalar.',
+    descEn: 'Modern studies of Turkish archery, from bow making to the range stones.',
+    books: [
+      { t: 'Türk Okçuluğu', a: 'Ünsal Yücel' },
+      { t: 'Türk Okçuluğu', a: 'Paul E. Klopsteg', n: 'Özgün adı: Turkish Archery and the Composite Bow', ne: 'Original title: Turkish Archery and the Composite Bow' },
+      { t: 'Osmanlı Türk Yayları: İmali ve Tasarımı', a: 'Adam Karpowicz', n: 'Özgün adı: Ottoman Turkish Bows', ne: 'Original title: Ottoman Turkish Bows' },
+      { t: 'Osmanlı Arşiv Belgelerinde Türk Okçuluğu', n: 'Okçular Vakfı Yayınları', ne: 'Okçular Vakfı Publications' },
+      { t: 'Okçuluk Hakkında Merak Ettiğiniz Her Şey', a: 'Dr. Murat Özveri' },
+      { t: 'Türk Yayı ve Av: Dünü, Bugünü ve Uygulamaları', a: 'Dr. Murat Özveri' },
+      { t: 'Osmanlı’da Sportif Atıcılık ve Nişan Taşları', a: 'M. Şinasi Acar' },
+      { t: 'Menzil Taşları', n: 'İstanbul Büyükşehir Belediyesi', ne: 'Istanbul Metropolitan Municipality' },
+      { t: 'Ok Meydanı ve Okçuluk Tarihi', a: 'Fazıl Ayanoğlu', n: '1974', ne: '1974' },
+      { t: 'Türk Kemankeşleri', a: 'Süleyman Kâni İrtem' },
+      { t: 'Ortaçağ Temrenleri', a: 'Prof. Dr. Alptekin Yavaş' },
+    ],
+  },
+  {
+    id: 'silah-ve-kiyafet', title: 'Silah, Ordu ve Kıyafet Tarihi', titleEn: 'Arms, Armies and Costume',
+    desc: 'Okçuluğu çevreleyen savaş kültürünü, silahları ve giyimi tanımak için.',
+    descEn: 'For the military culture, weapons and dress that surrounded archery.',
+    books: [
+      { t: 'Türk Kültüründe Silah', a: 'Erkan Göksu' },
+      { t: 'Türk Askerî Kültürü', a: 'A. Sefa Özkaya (haz.)', n: 'Çok yazarlı derleme · Kronik Kitap', ne: 'Edited volume · Kronik Kitap' },
+      { t: 'Ok, Tüfek ve At', a: 'Özgür Kolçak' },
+      { t: 'Silah ve İnsan', a: 'Recep Efe Çoban' },
+      { t: 'Bozkır Orduları', a: 'İbrahim Doğukan Dokur' },
+      { t: 'Türk Giyim Kuşam ve Süslenme Sözlüğü', a: 'Reşad Ekrem Koçu' },
+      { t: 'Tasvirlere Göre Anadolu Selçuklu Kıyafetleri', a: 'R. Özden Süslü' },
+    ],
+  },
+  {
+    id: 'dunyadan', title: 'Dünyadan', titleEn: 'From Around the World',
+    desc: 'Başparmak çekişi tekniği ve okçuluğun düşünce dünyası.',
+    descEn: 'Thumb-draw technique and the philosophy of archery.',
+    books: [
+      { t: 'The Art of Shooting a Short Reflexed Bow with a Thumb Ring', a: 'Adam Swoboda', n: 'İngilizce', ne: 'In English' },
+      { t: 'Zen in the Art of Archery', a: 'Eugen Herrigel', n: 'Türkçesi: Zen ve Okçuluk', ne: 'Turkish edition: Zen ve Okçuluk' },
+      { t: 'Okçunun Yolu', a: 'Paulo Coelho', ne: 'English edition: The Archer' },
+    ],
+  },
+];
+const total = GROUPS.reduce((n, g) => n + g.books.length, 0);
+---
+
+<BaseLayout
+  lang={lang}
+  title={`${t(lang, 'navBooks')} — Tirendâz`}
+  description={tr
+    ? 'Geleneksel Türk okçuluğu üzerine okunabilecek yerli ve yabancı kitaplar: tarihî risaleler, araştırmalar, silah ve kıyafet tarihi.'
+    : 'Recommended reading on traditional Turkish archery: historical treatises, modern studies, arms and costume history.'}
+  canonicalPath={`/${lang}/onerilen-kitaplar`}
+  alternateLinks={{ tr: '/tr/onerilen-kitaplar', en: '/en/onerilen-kitaplar' }}
+  activeNav="books"
+>
+  <style>
+    .rb-hero {
+      position: relative; overflow: hidden; border-radius: 14px; padding: 14px 28px; color: #f4efe0;
+      background: linear-gradient(120deg, #7E2226 0%, #4A181D 55%, #2A0F14 100%);
+      display: flex; align-items: center; justify-content: space-between; gap: 32px;
+    }
+    .rb-hero h1 { font-family: var(--font-serif); font-size: clamp(25px, 2.4vw, 31px); line-height: 1.15; margin: 0 0 6px; color: #fff; }
+    .rb-hero p { font-size: 15.5px; line-height: 1.45; margin: 0; max-width: 680px; color: #e4e0d0; }
+    .rb-pile { flex: 0 0 auto; display: flex; align-items: flex-end; gap: 4px; height: 92px; border-bottom: 5px solid #8a5a2f; padding: 0 10px; }
+    .rb-pile i { display: block; width: 17px; border-radius: 2px 2px 0 0; background: linear-gradient(90deg, rgba(0,0,0,.28), rgba(255,255,255,.12) 40%, rgba(0,0,0,.2)), var(--c); position: relative; }
+    .rb-pile i::before, .rb-pile i::after { content: ''; position: absolute; left: 0; right: 0; height: 2px; background: #d9b65a; opacity: .75; }
+    .rb-pile i::before { top: 11px; } .rb-pile i::after { bottom: 11px; }
+    .rb-pile i:last-child { transform: rotate(9deg); transform-origin: bottom left; margin-left: 3px; }
+
+    .rb-tabs { display: flex; flex-wrap: wrap; gap: 8px; margin: 18px 0 0; }
+    .rb-tabs a {
+      font-family: var(--font-ui); font-size: 14.5px; font-weight: 600; color: var(--ink); text-decoration: none;
+      padding: 10px 16px; border: 1px solid var(--border); border-radius: 999px; background: var(--surface);
+    }
+    .rb-tabs a:hover { border-color: var(--accent); color: var(--accent); }
+    .rb-tabs b { margin-left: 5px; opacity: .7; }
+
+    .rb-group { margin-top: 22px; scroll-margin-top: 130px; }
+    .rb-group h2 { font-family: var(--font-serif); font-size: 22px; color: var(--accent); margin: 0 0 2px; }
+    .rb-group > p { font-size: 16px; line-height: 1.5; color: var(--ink-muted); margin: 0 0 14px; }
+
+    .rb-list { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(270px, 1fr)); gap: 12px; }
+    .rb-book {
+      display: flex; gap: 14px; align-items: center; margin: 0; padding: 11px 14px 11px 12px;
+      background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); transition: border-color .15s ease;
+    }
+    .rb-book:hover { border-color: var(--accent-2); }
+    .rb-mini {
+      flex: 0 0 44px; height: 62px; border-radius: 2px 4px 4px 2px; position: relative; color: #d9b65a;
+      display: flex; align-items: center; justify-content: center; padding-left: 5px;
+      background: linear-gradient(90deg, rgba(0,0,0,.4) 0, rgba(255,255,255,.16) 7%, rgba(0,0,0,.25) 14%, transparent 20%), var(--c);
+      box-shadow: 2px 0 0 #e9e0c8, 3px 2px 5px rgba(0,0,0,.3);
+    }
+    .rb-mini::before { content: ''; position: absolute; inset: 5px 4px 5px 10px; border: 1px solid rgba(217,182,90,.7); border-radius: 1px; }
+    .rb-title { font-family: var(--font-serif); font-size: 16.5px; line-height: 1.22; font-weight: 700; color: var(--ink); }
+    .rb-author { font-family: var(--font-ui); font-size: 13.5px; line-height: 1.4; font-weight: 600; color: var(--accent-2); margin-top: 3px; }
+    .rb-note { font-family: var(--font-ui); font-size: 12.5px; line-height: 1.4; color: var(--ink-muted); margin-top: 2px; }
+
+    .g0 { --c: #5b1f22; } .g1 { --c: #1e4d3b; } .g2 { --c: #2b3350; } .g3 { --c: #6a4a1e; }
+
+    @media (max-width: 860px) { .rb-hero { padding: 22px 20px; } .rb-pile { display: none; } }
+    @media (max-width: 640px) {
+      .rb-list { grid-template-columns: 1fr; gap: 9px; }
+      .rb-tabs a { font-size: 13.5px; padding: 10px 13px; }
+    }
+  </style>
+
+  <div class="wide-container">
+    <header class="rb-hero">
+      <div>
+        <h1>{t(lang, 'navBooks')}</h1>
+        <p>{tr
+          ? `Yerli ve yabancı ${total} kitaplık okuma listesi. Nereden başlayacağınızı bilemiyorsanız önce araştırma kitaplarına bakın.`
+          : `A reading list of ${total} Turkish and foreign books. If you are not sure where to begin, try the modern studies first.`}</p>
+      </div>
+      <div class="rb-pile" aria-hidden="true">
+        {[['#6b2a22', 70], ['#5b1f22', 80], ['#b8893a', 62], ['#2b3350', 85], ['#7a2d1f', 73], ['#26323a', 65], ['#6a4a1e', 77]].map(([c, h]) => <i style={`--c:${c};height:${h}px`} />)}
+      </div>
+    </header>
+
+    <nav class="rb-tabs" aria-label={tr ? 'Bölümler' : 'Sections'}>
+      {GROUPS.map((g) => <a href={`#${g.id}`}>{tr ? g.title : g.titleEn}<b>{g.books.length}</b></a>)}
+    </nav>
+
+    {GROUPS.map((g, gi) => (
+      <section class={`rb-group g${gi}`} id={g.id}>
+        <h2>{tr ? g.title : g.titleEn}</h2>
+        <p>{tr ? g.desc : g.descEn}</p>
+        <ul class="rb-list">
+          {g.books.map((b) => {
+            const note = tr ? b.n : b.ne;
+            return (
+              <li class="rb-book">
+                <span class="rb-mini" aria-hidden="true">
+                  <svg width="22" height="22" viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 7c14 3 16 11 13 17 3 6 1 14-13 17"></path><path d="M12 7v34" stroke-width="1.4"></path><path d="M6 24h36m-6-4 6 4-6 4"></path></svg>
+                </span>
+                <div>
+                  <div class="rb-title" lang={/^(The|Zen in)/.test(b.t) ? 'en' : 'tr'}>{b.t}</div>
+                  {b.a && <div class="rb-author">{b.a}</div>}
+                  {note && <div class="rb-note">{note}</div>}
+                </div>
+              </li>
+            );
+          })}
+        </ul>
+      </section>
+    ))}
+  </div>
+</BaseLayout>

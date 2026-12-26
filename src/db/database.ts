@@ -189,6 +189,31 @@ export function initSchema(db: DatabaseSync): void {
     );
   `);
 
+  // Ortak yazarlar (virgülle ayrılmış yazar id'leri) ve kartlarda gösterilecek birleşik yazar adı
+  const articleCols = (db.prepare(`PRAGMA table_info(articles)`).all() as Array<{ name: string }>).map((c) => c.name);
+  if (!articleCols.includes('coauthor_ids')) db.exec(`ALTER TABLE articles ADD COLUMN coauthor_ids TEXT DEFAULT ''`);
+  // Otomatik İngilizce sayfalar: kaynak Türkçe yazının id'si ve çevrildiği andaki özeti (elle yazılanlarda boş)
+  if (!articleCols.includes('auto_src')) db.exec(`ALTER TABLE articles ADD COLUMN auto_src INTEGER`);
+  if (!articleCols.includes('auto_hash')) db.exec(`ALTER TABLE articles ADD COLUMN auto_hash TEXT DEFAULT ''`);
+  if (!articleCols.includes('author_display')) db.exec(`ALTER TABLE articles ADD COLUMN author_display TEXT DEFAULT ''`);
+
+  // Panel: yazıların önceki halleri (geri almak için) ve değişen adreslerin eski halleri (301 yönlendirme)
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS article_revisions (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      article_id INTEGER NOT NULL REFERENCES articles(id) ON DELETE CASCADE,
+      data_json TEXT NOT NULL,
+      created_at TEXT DEFAULT (datetime('now'))
+    );
+    CREATE INDEX IF NOT EXISTS idx_revisions_article ON article_revisions(article_id, id);
+    CREATE TABLE IF NOT EXISTS article_old_slugs (
+      lang TEXT NOT NULL,
+      slug TEXT NOT NULL,
+      article_id INTEGER NOT NULL REFERENCES articles(id) ON DELETE CASCADE,
+      PRIMARY KEY (lang, slug)
+    );
+  `);
+
   // Ensure default settings
   db.prepare(`INSERT OR IGNORE INTO site_settings (key, value) VALUES (?, ?)`).run('seo_assistant_enabled', 'true');
 }

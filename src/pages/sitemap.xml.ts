@@ -1,4 +1,5 @@
 import type { APIRoute } from 'astro';
+import { notStub } from '../lib/archive-pages';
 import { getDb } from '../db/database';
 import { SUPPORTED_LANGS } from '../i18n/translations';
 
@@ -18,7 +19,7 @@ export const GET: APIRoute = async () => {
   const articles = db.prepare(`
     SELECT group_id, lang, slug, updated_at, published_at
     FROM articles
-    WHERE status = 'published'
+    WHERE status = 'published' AND ${notStub()} AND lang IN ('tr', 'en')
     ORDER BY published_at DESC
   `).all() as Array<{ group_id: string; lang: string; slug: string; updated_at: string; published_at: string }>;
 
@@ -33,8 +34,8 @@ export const GET: APIRoute = async () => {
 
   const urls: string[] = [];
 
-  // Static hub pages in 4 languages
-  const hubs = ['', 'arama', 'videolar', 'haberler', 'galeriler', 'yayinlar', 'hakkimizda'];
+  // Sabit sayfalar (Türkçe ve İngilizce)
+  const hubs = ['', 'arama', 'yazarlar', 'medyada-biz', 'turk-okculugu', 'okculuk-diyaloglari', 'videolar', 'haberler', 'galeriler', 'yayinlar', 'onerilen-kitaplar', 'hakkimizda', 'iletisim'];
   for (const hub of hubs) {
     const suffix = hub ? `/${hub}` : '/';
     const altLinks = SUPPORTED_LANGS.map(

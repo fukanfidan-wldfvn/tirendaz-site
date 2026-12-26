@@ -36,32 +36,37 @@ export const POST: APIRoute = async ({ request, clientAddress }) => {
   const visitorHash = sha256(`${clientAddress || 'anon'}|${ua}|${daySalt}`).slice(0, 24);
   const country = (request.headers.get('cf-ipcountry') || '').slice(0, 8);
 
-  const db = getDb();
-  const existing = db.prepare(`
-    SELECT id, scroll_depth, read_seconds FROM page_views
-    WHERE article_id = ? AND visitor_hash = ? AND date(created_at) = date('now')
-    LIMIT 1
-  `).get(parsed.data.articleId, visitorHash) as { id: number; scroll_depth: number; read_seconds: number } | undefined;
+  try {
+    const db = getDb();
+    const existing = db.prepare(`
+      SELECT id, scroll_depth, read_seconds FROM page_views
+      WHERE article_id = ? AND visitor_hash = ? AND date(created_at) = date('now')
+      LIMIT 1
+    `).get(parsed.data.articleId, visitorHash) as { id: number; scroll_depth: number; read_seconds: number } | undefined;
 
-  if (existing) {
-    db.prepare(`
-      UPDATE page_views
-      SET scroll_depth = MAX(scroll_depth, ?), read_seconds = MAX(read_seconds, ?)
-      WHERE id = ?
-    `).run(parsed.data.scrollDepth, parsed.data.readSeconds, existing.id);
-  } else {
-    db.prepare(`
-      INSERT INTO page_views (article_id, lang, visitor_hash, referrer, country, scroll_depth, read_seconds)
-      VALUES (?, ?, ?, ?, ?, ?, ?)
-    `).run(
-      parsed.data.articleId,
-      parsed.data.lang,
-      visitorHash,
-      (parsed.data.referrer || '').slice(0, 200),
-      country,
-      parsed.data.scrollDepth,
-      parsed.data.readSeconds
-    );
+    if (existing) {
+      db.prepare(`
+        UPDATE page_views
+        SET scroll_depth = MAX(scroll_depth, ?), read_seconds = MAX(read_seconds, ?)
+        WHERE id = ?
+      `).run(parsed.data.scrollDepth, parsed.data.readSeconds, existing.id);
+    } else {
+      db.prepare(`
+        INSERT INTO page_views (article_id, lang, visitor_hash, referrer, country, scroll_depth, read_seconds)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
+      `).run(
+        parsed.data.articleId,
+        parsed.data.lang,
+        visitorHash,
+        (parsed.data.referrer || '').slice(0, 200),
+        country,
+        parsed.data.scrollDepth,
+        parsed.data.readSeconds
+      );
+    }
+
+  } catch {
+    // Geçersiz makale numarası vb.: sessizce yoksay
   }
 
   return new Response(null, { status: 204 });

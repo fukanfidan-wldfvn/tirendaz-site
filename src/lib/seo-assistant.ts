@@ -57,8 +57,8 @@ export function analyzeArticleSeo(input: {
     score -= 18;
     issues.push({
       level: 'warn',
-      category: 'Odak Anahtar Kelime',
-      message: 'Odak anahtar kelime girilmemiş. Makalenin hedefleyeceği ana terimi belirleyin (ör. "zihgîr kullanımı").',
+      category: 'Aranacak kelime',
+      message: 'Yazının hangi kelimeyle bulunmasını istediğinizi yazın (ör. "zihgîr kullanımı").',
     });
   } else {
     if (titleLower.includes(kw)) {
@@ -151,11 +151,11 @@ export function analyzeArticleSeo(input: {
     score -= 6;
     issues.push({
       level: 'warn',
-      category: 'Meta Başlık',
+      category: 'Google başlığı',
       message: `Meta başlık uzunluğu ${effMetaTitle.length} karakter (ideal: 35–60 karakter).`,
     });
   } else {
-    issues.push({ level: 'ok', category: 'Meta Başlık', message: `Meta başlık uzunluğu ideal (${effMetaTitle.length} karakter).` });
+    issues.push({ level: 'ok', category: 'Google başlığı', message: `Meta başlık uzunluğu ideal (${effMetaTitle.length} karakter).` });
   }
 
   const effMetaDesc = input.metaDescription || input.subtitle || '';
@@ -163,11 +163,11 @@ export function analyzeArticleSeo(input: {
     score -= 6;
     issues.push({
       level: 'warn',
-      category: 'Meta Açıklama',
+      category: 'Google açıklaması',
       message: `Meta açıklama ${effMetaDesc.length} karakter (ideal: 110–155 karakter).`,
     });
   } else {
-    issues.push({ level: 'ok', category: 'Meta Açıklama', message: `Meta açıklama ideal uzunlukta (${effMetaDesc.length} karakter).` });
+    issues.push({ level: 'ok', category: 'Google açıklaması', message: `Meta açıklama ideal uzunlukta (${effMetaDesc.length} karakter).` });
   }
 
   if (!/^##\s+/m.test(input.contentMd || '')) {
@@ -175,7 +175,7 @@ export function analyzeArticleSeo(input: {
     issues.push({
       level: 'warn',
       category: 'Alt Başlıklar',
-      message: 'İçerikte H2 (##) alt başlık bulunamadı. Okunabilirlik ve içindekiler tablosu için alt başlık ekleyin.',
+      message: 'Yazıda ara başlık yok. Ara başlık eklerseniz “İçindekiler” kendiliğinden oluşur.',
     });
   }
 
@@ -183,8 +183,8 @@ export function analyzeArticleSeo(input: {
     score -= 6;
     issues.push({
       level: 'warn',
-      category: 'Görsel Alt Metni',
-      message: 'Açıklaması (alt text) boş bırakılmış görsel tespit edildi. Erişilebilirlik ve Görsel SEO için alt metin yazın.',
+      category: 'Fotoğraf açıklamaları',
+      message: 'Açıklaması olmayan fotoğraf var. Fotoğrafa tıklayıp kısa bir açıklama yazın.',
     });
   }
 
@@ -193,11 +193,11 @@ export function analyzeArticleSeo(input: {
     score -= 7;
     issues.push({
       level: 'info',
-      category: 'GEO (Yapay Zekâ Aramaları)',
+      category: 'Kısa özet',
       message: 'Makale başına 2 cümlelik net bir "Kısa Özet (TL;DR)" eklemek AI Overviews ve Perplexity alıntı şansını artırır.',
     });
   } else {
-    issues.push({ level: 'ok', category: 'GEO', message: 'Kısa Özet (TL;DR) mevcut ve yapay zekâ aramalarına uygun.' });
+    issues.push({ level: 'ok', category: 'Kısa özet', message: 'Kısa özet yazılmış.' });
   }
 
   // 5. Internal Linking Suggestions via SQLite FTS5

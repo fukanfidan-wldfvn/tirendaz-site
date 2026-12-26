@@ -46,10 +46,10 @@ if (Astro.request.method === 'POST') {
 </head>
 <body>
   <div class="box">
-    <h1>Yeni Şifre Belirle</h1>
+    <h1>Şifrenizi belirleyin</h1>
     {status === 'done' ? (
       <div class="ok">
-        Şifreniz başarıyla güncellendi ve önceki tüm oturumlar kapatıldı. <a href="/yonetim/login">Şimdi giriş yapabilirsiniz.</a>
+        Şifreniz kaydedildi. <a href="/yonetim/login">Şimdi giriş yapabilirsiniz.</a>
       </div>
     ) : (
       <form method="post">
@@ -59,7 +59,7 @@ if (Astro.request.method === 'POST') {
         <input name="password" type="password" required minlength="10" />
         <label>Yeni Şifre (Tekrar)</label>
         <input name="password2" type="password" required minlength="10" />
-        <button type="submit">Şifreyi Güncelle</button>
+        <button type="submit">Şifreyi kaydet</button>
       </form>
     )}
   </div>

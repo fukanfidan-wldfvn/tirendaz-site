@@ -1,0 +1,211 @@
+---
+import AdminLayout from '../../layouts/AdminLayout.astro';
+import { confirmPassword, createInviteLink, getAuthenticatedAdmin, hashPassword, logAudit, SESSION_COOKIE_NAME, sha256 } from '../../lib/auth';
+import { trDate } from '../../lib/article-admin';
+import { getDb } from '../../db/database';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+
+const admin = getAuthenticatedAdmin(Astro.cookies);
+if (!admin) return Astro.redirect('/yonetim/login', 302);
+const db = getDb();
+const token = sha256(Astro.cookies.get(SESSION_COOKIE_NAME)?.value || '');
+const dbPath = process.env.DB_PATH || path.resolve(process.cwd(), 'data', 'tirendaz.sqlite');
+const dir = path.dirname(dbPath);
+let ok = '';
+let bad = '';
+let invite: { name: string; url: string } | null = null;
+let typed = { username: '', email: '' };
+const origin = (process.env.SITE_URL || Astro.url.origin).replace(/\/$/, '');
+const local = /^https?:\/\/(localhost|127\.)/.test(origin);
+
+if (Astro.request.method === 'POST') {
+  const form = await Astro.request.formData();
+  const action = String(form.get('action') || '');
+  if (action === 'password') {
+    const next = String(form.get('next') || '');
+    const wrong = confirmPassword(admin.id, String(form.get('current') || ''));
+    if (wrong) bad = wrong;
+    else if (next.length < 10) bad = 'Yeni şifre en az 10 karakter olmalı.';
+    else if (next !== String(form.get('again') || '')) bad = 'Yeni şifreler birbirini tutmuyor.';
+    else {
+      db.prepare('UPDATE admin_users SET password_hash = ?, failed_attempts = 0, locked_until = NULL WHERE id = ?').run(hashPassword(next), admin.id);
+      db.prepare('DELETE FROM admin_sessions WHERE user_id = ? AND token_hash != ?').run(admin.id, token);
+      logAudit(admin.id, 'password_change', 'admin_user', String(admin.id), 'Diğer oturumlar kapatıldı');
+      ok = 'Şifreniz değişti. Diğer cihazlardaki oturumlar kapatıldı.';
+    }
+  } else if (action === 'profile') {
+    const username = String(form.get('username') || '').trim();
+    const email = String(form.get('email') || '').trim().toLowerCase();
+    const wrong = confirmPassword(admin.id, String(form.get('confirm') || ''));
+    if (wrong) bad = wrong;
+    else if (!/^[\p{L}\p{N}._-]{3,30}$/u.test(username)) bad = 'Kullanıcı adı 3-30 karakter olmalı, boşluk içermemeli.';
+    else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) bad = 'Geçerli bir e-posta yazın.';
+    else if (db.prepare('SELECT 1 FROM admin_users WHERE id != ? AND (lower(username) = lower(?) OR lower(email) = ?)').get(admin.id, username, email)) bad = 'Bu kullanıcı adını ya da e-postayı başka bir yönetici kullanıyor.';
+    else {
+      db.prepare('UPDATE admin_users SET username = ?, email = ? WHERE id = ?').run(username, email, admin.id);
+      logAudit(admin.id, 'update_admin', 'admin_user', String(admin.id), `${admin.username} → ${username}`);
+      admin.username = username;
+      admin.email = email;
+      ok = `Kaydedildi. Bundan sonra “${username}” ya da ${email} ile giriş yapabilirsiniz.`;
+    }
+  } else if (action === 'add-admin' || action === 'invite' || action === 'remove-admin') {
+    const wrong = confirmPassword(admin.id, String(form.get('confirm') || ''));
+    const other = db.prepare('SELECT id, username FROM admin_users WHERE id = ? AND id != ?').get(Number(form.get('user') || 0), admin.id) as any;
+    if (action === 'add-admin') {
+      typed = { username: String(form.get('new_username') || '').trim(), email: String(form.get('new_email') || '').trim().toLowerCase() };
+      if (wrong) bad = wrong;
+      else if (!/^[\p{L}\p{N}._-]{3,30}$/u.test(typed.username)) bad = 'Kullanıcı adı 3-30 karakter olmalı, boşluk içermemeli.';
+      else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(typed.email)) bad = 'Geçerli bir e-posta yazın.';
+      else if (db.prepare('SELECT 1 FROM admin_users WHERE lower(username) = lower(?) OR lower(email) = ?').get(typed.username, typed.email)) bad = 'Bu kullanıcı adı ya da e-posta zaten kayıtlı.';
+      else {
+        // rastgele bir şifreyle açılır; kişi kendi şifresini bağlantıdan belirler
+        const id = Number(db.prepare('INSERT INTO admin_users (username, email, password_hash) VALUES (?, ?, ?)').run(typed.username, typed.email, hashPassword(crypto.randomBytes(32).toString('hex'))).lastInsertRowid);
+        invite = { name: typed.username, url: createInviteLink(id, origin) };
+        logAudit(admin.id, 'add_admin', 'admin_user', String(id), typed.username);
+        typed = { username: '', email: '' };
+      }
+    } else if (wrong) bad = wrong;
+    else if (!other) bad = 'Yönetici bulunamadı.';
+    else if (action === 'invite') {
+      invite = { name: other.username, url: createInviteLink(other.id, origin) };
+      logAudit(admin.id, 'invite_admin', 'admin_user', String(other.id), other.username);
+    } else {
+      db.prepare('DELETE FROM admin_users WHERE id = ?').run(other.id);
+      logAudit(admin.id, 'remove_admin', 'admin_user', String(other.id), other.username);
+      ok = `${other.username} artık panele giremez. Yazdığı yazılar duruyor.`;
+    }
+  } else if (action === 'sessions') {
+    db.prepare('DELETE FROM admin_sessions WHERE user_id = ? AND token_hash != ?').run(admin.id, token);
+    ok = 'Diğer cihazlardaki oturumlar kapatıldı.';
+  } else if (action === 'backup') {
+    try {
+      const name = `yedek-panel-${new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19)}.sqlite`;
+      db.exec(`VACUUM INTO '${path.join(dir, name).replace(/'/g, "''")}'`);
+      // yalnızca panelden alınan yedeklerin son 10 tanesi tutulur
+      fs.readdirSync(dir).filter((f) => /^yedek-panel-[\dT-]+\.sqlite$/.test(f)).sort().reverse().slice(10).forEach((f) => fs.unlinkSync(path.join(dir, f)));
+      logAudit(admin.id, 'backup', 'database', name, name);
+      ok = 'Yedek alındı.';
+    } catch (e) { console.error('yedek:', (e as Error).message); bad = 'Yedek alınamadı. Diskte yer olmayabilir.'; }
+  }
+}
+
+const admins = db.prepare(`SELECT u.id, u.username, u.email, (SELECT MAX(created_at) FROM audit_logs l WHERE l.admin_user_id = u.id AND l.action = 'login_success') AS last FROM admin_users u ORDER BY u.id`).all() as any[];
+const sessions = db.prepare("SELECT token_hash, user_agent, created_at FROM admin_sessions WHERE user_id = ? AND expires_at > datetime('now') ORDER BY id DESC").all(admin.id) as any[];
+const device = (ua: string) => `${/Edg\//.test(ua) ? 'Edge' : /OPR\//.test(ua) ? 'Opera' : /Firefox/.test(ua) ? 'Firefox' : /Chrome/.test(ua) ? 'Chrome' : /Safari/.test(ua) ? 'Safari' : 'Tarayıcı'}, ${/iPhone|iPad/.test(ua) ? 'iPhone/iPad' : /Android/.test(ua) ? 'Android' : /Windows/.test(ua) ? 'Windows' : /Mac/.test(ua) ? 'Mac' : 'bilinmeyen cihaz'}`;
+let backups: Array<{ name: string; at: string; mb: string }> = [];
+try {
+  backups = fs.readdirSync(dir).filter((f) => /^yedek-panel-.*\.sqlite$/.test(f)).sort().reverse().map((name) => {
+    const s = fs.statSync(path.join(dir, name));
+    return { name, at: trDate(s.mtime.toISOString().replace('T', ' ').slice(0, 19)), mb: (s.size / 1048576).toFixed(1) };
+  });
+} catch { /* klasör okunamıyorsa liste boş kalır */ }
+---
+
+<AdminLayout title="Hesap ve yöneticiler" active="account" username={admin.username}>
+  <div class="topbar"><div><h1>Hesap ve yöneticiler</h1><p class="topbar-sub">{admin.username} · {admin.email}</p></div></div>
+  {ok && <div class="note ok" role="status">{ok}</div>}
+  {bad && <div class="note bad" role="alert">{bad}</div>}
+
+  {invite && (
+    <div class="note ok adm-invite" role="status">
+      <strong>{invite.name} için giriş bağlantısı hazır.</strong>
+      <span>Bu bağlantıyı yalnızca ona gönderin. Açınca kendi şifresini belirler. Bağlantı 3 gün geçerli ve bir kez kullanılır; bu sayfadan ayrılınca bir daha gösterilmez.</span>
+      {local && <span><strong>Dikkat:</strong> Site şu an bu bilgisayarda çalıştığı için bağlantı yalnızca burada açılır. Site yayına girince yeni bağlantı oluşturun.</span>}
+      <input type="text" readonly value={invite.url} id="inviteUrl" aria-label="Giriş bağlantısı" />
+      <button type="button" class="btn btn-sm btn-primary" id="inviteCopy">Bağlantıyı kopyala</button>
+    </div>
+  )}
+
+  <section class="card">
+    <h2 class="card-title">Yöneticiler</h2>
+    <p class="card-sub">Her yöneticinin kendi hesabı olur. Bütün yöneticiler aynı yetkilere sahiptir: yazı ekler, siler, yönetici ekleyip çıkarabilir.</p>
+    {admins.map((a) => (
+      <div class="adm-person">
+        <div><strong>{a.username}{a.id === admin.id && ' (siz)'}</strong><small>{a.email} · {a.last ? `son giriş ${trDate(a.last)}` : 'henüz giriş yapmadı'}</small></div>
+        {a.id !== admin.id && (
+          <details>
+            <summary class="btn btn-sm">Yönet</summary>
+            <form method="post">
+              <input type="hidden" name="user" value={a.id} />
+              <label class="fl" for={`c${a.id}`}>Onaylamak için kendi şifreniz</label>
+              <input type="password" name="confirm" id={`c${a.id}`} required autocomplete="current-password" />
+              <div class="ed-row">
+                <button class="btn btn-sm" name="action" value="invite">Yeni şifre bağlantısı oluştur</button>
+                <button class="btn btn-sm btn-danger" name="action" value="remove-admin" data-ask={`${a.username} yöneticilikten çıkarılsın mı?`}>Yöneticilikten çıkar</button>
+              </div>
+            </form>
+          </details>
+        )}
+      </div>
+    ))}
+    <details class="adm-add" open={!!(typed.username || typed.email)}>
+      <summary class="btn btn-sm">Yönetici ekle</summary>
+      <form method="post" autocomplete="off">
+        <input type="hidden" name="action" value="add-admin" />
+        <div class="adm-three">
+          <div><label class="fl" for="nu">Kullanıcı adı</label><input type="text" name="new_username" id="nu" required value={typed.username} autocomplete="off" /></div>
+          <div><label class="fl" for="ne">E-postası</label><input type="email" name="new_email" id="ne" required value={typed.email} autocomplete="off" /></div>
+          <div><label class="fl" for="nc">Onaylamak için kendi şifreniz</label><input type="password" name="confirm" id="nc" required autocomplete="current-password" /></div>
+        </div>
+        <button class="btn btn-primary" style="margin-top:14px;">Ekle ve bağlantı oluştur</button>
+      </form>
+    </details>
+  </section>
+
+  <div class="adm-two">
+    <div>
+    <form method="post" class="card">
+      <h2 class="card-title">Kullanıcı adı ve e-posta</h2>
+      <input type="hidden" name="action" value="profile" />
+      <label class="fl" for="mu">Kullanıcı adı</label>
+      <input type="text" name="username" id="mu" required value={admin.username} autocomplete="username" spellcheck="false" />
+      <label class="fl" for="me">E-posta</label>
+      <input type="email" name="email" id="me" required value={admin.email} autocomplete="email" />
+      <p class="ed-hint">Şifrenizi unutursanız yenileme bağlantısı bu adrese gönderilir. Gerçekten kullandığınız bir adres yazın.</p>
+      <label class="fl" for="mc">Onaylamak için şifreniz</label>
+      <input type="password" name="confirm" id="mc" required autocomplete="current-password" />
+      <button class="btn btn-primary" style="margin-top:16px;">Kaydet</button>
+    </form>
+    <form method="post" class="card">
+      <h2 class="card-title">Şifre değiştir</h2>
+      <input type="hidden" name="action" value="password" />
+      <input type="text" name="username" value={admin.username} autocomplete="username" hidden />
+      <label class="fl" for="p0">Şimdiki şifre</label>
+      <input type="password" name="current" id="p0" required autocomplete="current-password" />
+      <label class="fl" for="p1">Yeni şifre</label>
+      <input type="password" name="next" id="p1" required minlength="10" autocomplete="new-password" />
+      <p class="ed-hint">En az 10 karakter. Başka bir sitede kullanmadığınız bir şifre seçin.</p>
+      <label class="fl" for="p2">Yeni şifre, tekrar</label>
+      <input type="password" name="again" id="p2" required minlength="10" autocomplete="new-password" />
+      <button class="btn btn-primary" style="margin-top:16px;">Şifreyi değiştir</button>
+    </form>
+    </div>
+
+    <div>
+      <section class="card">
+        <h2 class="card-title">Yedek</h2>
+        <p class="card-sub">Yazıların ve yazarların kopyası, sitenin çalıştığı bilgisayarda saklanır. Fotoğraflar buna dahil değildir. Son 10 yedek tutulur.</p>
+        <form method="post"><input type="hidden" name="action" value="backup" /><button class="btn btn-primary">Şimdi yedek al</button></form>
+        {backups.length > 0 && <ul class="adm-plain">{backups.map((b) => <li><span>{b.at}</span><small>{b.mb} MB · data/{b.name}</small></li>)}</ul>}
+      </section>
+      <section class="card">
+        <h2 class="card-title">Açık oturumlar</h2>
+        <ul class="adm-plain">{sessions.map((s) => <li><span>{device(s.user_agent)}{s.token_hash === token && ' (bu cihaz)'}</span><small>{trDate(s.created_at)}</small></li>)}</ul>
+        {sessions.length > 1 && <form method="post" style="margin-top:12px;"><input type="hidden" name="action" value="sessions" /><button class="btn btn-sm">Diğer oturumları kapat</button></form>}
+      </section>
+    </div>
+  </div>
+  <script is:inline>
+    (function () {
+      var c = document.getElementById('inviteCopy'), u = document.getElementById('inviteUrl');
+      if (c) c.addEventListener('click', function () {
+        u.select();
+        var done = function () { c.textContent = 'Kopyalandı'; };
+        if (navigator.clipboard) navigator.clipboard.writeText(u.value).then(done, function () { document.execCommand('copy'); done(); }); else { document.execCommand('copy'); done(); }
+      });
+      document.querySelectorAll('button[data-ask]').forEach(function (b) { b.addEventListener('click', function (e) { if (!confirm(b.dataset.ask)) e.preventDefault(); }); });
+    })();
+  </script>
+</AdminLayout>

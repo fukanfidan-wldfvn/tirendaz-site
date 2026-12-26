@@ -1,10 +1,11 @@
 ---
+import { syncLater } from '../../../lib/oto-ceviri';
 import AdminLayout from '../../../layouts/AdminLayout.astro';
 import { getAuthenticatedAdmin, logAudit } from '../../../lib/auth';
+import { autoCover, authorDisplay, firstParagraph, publishDate, todayTR, firstSentences, parseIds, restoreRevision, saveRevision, STATUS_TR, trDate } from '../../../lib/article-admin';
 import { getDb } from '../../../db/database';
 import { slugifyForLang } from '../../../lib/translator';
 import { SUPPORTED_LANGS } from '../../../i18n/translations';
-import { marked } from 'marked';
 import crypto from 'node:crypto';
 
 const admin = getAuthenticatedAdmin(Astro.cookies);
@@ -12,720 +13,542 @@ if (!admin) return Astro.redirect('/yonetim/login', 302);
 
 const db = getDb();
 const idParam = Number(Astro.url.searchParams.get('id') || 0);
-let savedMsg = '';
+const load = (id: number) => (id > 0 ? (db.prepare(`SELECT * FROM articles WHERE id = ? LIMIT 1`).get(id) as any) : null);
 let errorMsg = '';
+let failed: any = null; // kaydedilemezse yazılanlar kaybolmasın diye forma geri konur
 
 if (Astro.request.method === 'POST') {
   const form = await Astro.request.formData();
+  const str = (k: string) => String(form.get(k) || '').replace(/\r\n/g, '\n').trim();
+
+  if (str('action') === 'restore') {
+    const ok = idParam > 0 && restoreRevision(db, idParam, Number(form.get('revision') || 0));
+    if (ok) logAudit(admin.id, 'restore_revision', 'article', String(idParam), load(idParam)?.title || '');
+    return Astro.redirect(`/yonetim/makaleler/duzenle?id=${idParam}&saved=${ok ? 'geri' : '0'}`, 303);
+  }
+
   const editId = Number(form.get('id') || 0);
-  const lang = String(form.get('lang') || 'tr');
-  const title = String(form.get('title') || '').trim();
-  const rawSlug = String(form.get('slug') || '').trim();
-  const slug = rawSlug || slugifyForLang(title);
-  const groupId = String(form.get('group_id') || '').trim() || `grp-${crypto.randomBytes(4).toString('hex')}`;
-  const legacyIdRaw = String(form.get('legacy_id') || '').trim();
-  const legacyId = legacyIdRaw && /^\d+$/.test(legacyIdRaw) ? Number(legacyIdRaw) : null;
-  const subtitle = String(form.get('subtitle') || '').trim();
-  const tldr = String(form.get('tldr') || '').trim();
-  const contentMd = String(form.get('content_md') || '').trim();
-  const marginItemsJson = String(form.get('margin_items_json') || '[]').trim() || '[]';
-  const coverImage = String(form.get('cover_image') || '').trim();
-  const coverCaption = String(form.get('cover_caption') || '').trim();
-  const category = String(form.get('category') || 'Genel').trim();
-  const tagsRaw = String(form.get('tags') || '').trim();
-  const tagsJson = JSON.stringify(tagsRaw.split(',').map((s) => s.trim()).filter(Boolean));
+  const before = load(editId);
+  const lang = (SUPPORTED_LANGS as string[]).includes(str('lang')) ? str('lang') : 'tr';
+  const title = str('title');
+  const rawSlug = str('slug');
+  let slug = before && rawSlug === before.slug ? before.slug : slugifyForLang(rawSlug || title).replace(/^-+|-+$/g, '');
   const authorId = Number(form.get('author_id') || 0) || null;
-  const focusKeyword = String(form.get('focus_keyword') || '').trim();
-  const metaTitle = String(form.get('meta_title') || '').trim();
-  const metaDescription = String(form.get('meta_description') || '').trim();
-  const status = String(form.get('status') || 'draft');
-  const publishedAt = String(form.get('published_at') || new Date().toISOString().slice(0, 10));
+  const coauthors = [...new Set(form.getAll('coauthor').map(Number))].filter((n) => n > 0 && n !== authorId);
+  const contentMd = str('content_md');
+  const legacy = str('legacy_id');
+  const status = ['published', 'draft', 'archived'].includes(str('status')) ? str('status') : 'draft';
+  const date = /^\d{4}-\d{2}-\d{2}$/.test(str('published_at')) ? str('published_at') : todayTR();
+  let margins: any[] = [];
+  try {
+    margins = JSON.parse(str('margin_items_json') || '[]').filter((m: any) => (m.type === 'quote' ? String(m.text || '').trim() : String(m.imageUrl || '').trim()));
+  } catch { /* bozuksa boş kabul edilir */ }
 
-  const words = contentMd.split(/\s+/).filter(Boolean).length;
-  const readingTimeMin = Math.max(1, Math.round(words / 195));
+  // Kartlardaki tanıtım özetin başından gelir. Özet değişmediyse yazının eski tanıtımı korunur.
+  const tldr = str('tldr');
+  const subtitle = before?.subtitle && (tldr === before.tldr.trim() || !tldr) ? before.subtitle : firstSentences(tldr || firstParagraph(contentMd));
 
-  if (!title || !contentMd) {
-    errorMsg = 'Başlık ve makale içeriği zorunludur.';
-  } else {
+  const row: Record<string, any> = {
+    group_id: str('group_id') || before?.group_id || `grp-${crypto.randomBytes(4).toString('hex')}`,
+    lang, slug, legacy_id: /^\d+$/.test(legacy) ? Number(legacy) : null, title,
+    subtitle, tldr, content_md: contentMd,
+    margin_items_json: JSON.stringify(margins),
+    cover_image: str('cover_image') || (!before || (status === 'published' && before.status !== 'published') ? autoCover(contentMd) : ''), cover_caption: str('cover_caption'),
+    category: str('category') || (lang === 'en' ? 'Articles' : 'Makaleler'),
+    tags_json: JSON.stringify(str('tags').split(',').map((s) => s.trim()).filter(Boolean)),
+    author_id: authorId, coauthor_ids: authorId ? coauthors.join(',') : '',
+    author_display: authorDisplay(db, authorId, coauthors),
+    focus_keyword: str('focus_keyword'), meta_title: str('meta_title'), meta_description: str('meta_description'),
+    status, published_at: status === 'published' ? publishDate(db, before, date) : date,
+    reading_time_min: Math.max(1, Math.round(contentMd.split(/\s+/).filter(Boolean).length / 195)),
+  };
+
+  const taken = (s: string) => db.prepare('SELECT id FROM articles WHERE lang = ? AND slug = ? AND id != ?').get(lang, s, editId);
+  const sibling = db.prepare("SELECT title FROM articles WHERE group_id = ? AND lang = ? AND id != ? AND status != 'trash'").get(row.group_id, lang, editId) as any;
+  if (date > todayTR() && date !== before?.published_at) errorMsg = 'Tarih ileride olamaz. Yazı kaydedilince hemen yayınlanır, ileri tarihte kendiliğinden yayınlanmaz.';
+  else if (!title) errorMsg = 'Başlık boş olamaz.';
+  else if (!contentMd) errorMsg = 'Yazı boş olamaz.';
+  else if (editId > 0 && !before) errorMsg = 'Bu yazı bulunamadı. Silinmiş olabilir.';
+  else if (sibling && before?.group_id !== row.group_id) errorMsg = `Bu çeviri grubunda aynı dilde başka bir yazı var: “${sibling.title}”.`;
+  else if (taken(slug)) {
+    if (rawSlug && editId > 0) errorMsg = `“${slug}” adresini başka bir yazı kullanıyor. Farklı bir adres yazın.`;
+    else { const base = slug.slice(0, 84); let n = 2; while (taken(`${base}-${n}`)) n++; slug = row.slug = `${base}-${n}`; }
+  }
+
+  // Sayfa açıkken başka bir yönetici kaydettiyse üzerine sessizce yazılmaz
+  if (!errorMsg && before && str('base') && str('base') !== before.updated_at) {
+    errorMsg = 'Siz düzenlerken bu yazı başka bir yerden kaydedildi. Yeniden Kaydet’e basarsanız sizin yazdığınız geçerli olur, diğeri “Önceki halleri” bölümünde saklanır.';
+  }
+
+  if (!errorMsg) {
     try {
-      JSON.parse(marginItemsJson);
-      if (editId > 0) {
-        db.prepare(`
-          UPDATE articles SET
-            group_id = ?, lang = ?, slug = ?, legacy_id = ?, title = ?, subtitle = ?,
-            tldr = ?, content_md = ?, margin_items_json = ?, cover_image = ?, cover_caption = ?,
-            category = ?, tags_json = ?, author_id = ?, focus_keyword = ?, meta_title = ?,
-            meta_description = ?, status = ?, published_at = ?, reading_time_min = ?,
-            updated_at = datetime('now')
-          WHERE id = ?
-        `).run(
-          groupId, lang, slug, legacyId, title, subtitle, tldr, contentMd, marginItemsJson,
-          coverImage, coverCaption, category, tagsJson, authorId, focusKeyword,
-          metaTitle, metaDescription, status, publishedAt, readingTimeMin, editId
-        );
-        logAudit(admin.id, 'update_article', 'article', String(editId), `${lang}: ${title}`);
-        savedMsg = 'Değişiklikler kaydedildi.';
-      } else {
-        const info = db.prepare(`
-          INSERT INTO articles (
-            group_id, lang, slug, legacy_id, title, subtitle, tldr, content_md,
-            margin_items_json, cover_image, cover_caption, category, tags_json,
-            author_id, focus_keyword, meta_title, meta_description, status,
-            published_at, reading_time_min
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        `).run(
-          groupId, lang, slug, legacyId, title, subtitle, tldr, contentMd, marginItemsJson,
-          coverImage, coverCaption, category, tagsJson, authorId, focusKeyword,
-          metaTitle, metaDescription, status, publishedAt, readingTimeMin
-        );
-        const newId = Number(info.lastInsertRowid);
-        logAudit(admin.id, 'create_article', 'article', String(newId), `${lang}: ${title}`);
-        return Astro.redirect(`/yonetim/makaleler/duzenle?id=${newId}&saved=1`, 302);
-      }
+      const cols = Object.keys(row);
+      let id = editId;
+      db.exec('BEGIN IMMEDIATE');
+      try {
+        if (before) {
+          saveRevision(db, editId);
+          db.prepare(`UPDATE articles SET ${cols.map((c) => `${c} = ?`).join(', ')}, updated_at = datetime('now') WHERE id = ?`).run(...cols.map((c) => row[c]), editId);
+          // adres değiştiyse eski adres yeni adrese yönlensin
+          if (before.slug !== slug || before.lang !== lang) db.prepare('INSERT OR REPLACE INTO article_old_slugs (lang, slug, article_id) VALUES (?, ?, ?)').run(before.lang, before.slug, editId);
+        } else {
+          id = Number(db.prepare(`INSERT INTO articles (${cols.join(', ')}) VALUES (${cols.map(() => '?').join(', ')})`).run(...cols.map((c) => row[c])).lastInsertRowid);
+        }
+        db.prepare('DELETE FROM article_old_slugs WHERE lang = ? AND slug = ?').run(lang, slug);
+        db.exec('COMMIT');
+      } catch (e) { db.exec('ROLLBACK'); throw e; }
+      const act = !before ? 'create_article' : before.status !== 'published' && status === 'published' ? 'publish_article' : before.status === 'published' && status !== 'published' ? 'unpublish_article' : 'update_article';
+      logAudit(admin.id, act, 'article', String(id), `${lang.toUpperCase()}: ${title}`);
+      // İngilizce sayfa: elle düzeltildiyse artık otomatik sayılmaz; Türkçesi değiştiyse arkada yenilenir
+      if (lang === 'en') db.prepare('UPDATE articles SET auto_src = NULL WHERE id = ?').run(id);
+      else if (status === 'published' || before?.status === 'published') syncLater(id);
+      return Astro.redirect(`/yonetim/makaleler/duzenle?id=${id}&saved=1`, 303);
     } catch (e: any) {
-      errorMsg = 'Kayıt hatası: ' + (e?.message || 'Bilinmeyen hata');
+      console.error('makale kaydi:', e?.message);
+      errorMsg = 'Kaydedilemedi: ' + (e?.message || 'bilinmeyen hata');
     }
   }
+  failed = { ...(before || {}), ...row, id: before ? editId : 0, status: row.status };
 }
 
-if (Astro.url.searchParams.get('saved') === '1') {
-  savedMsg = 'Yeni makale oluşturuldu.';
-}
+const stored = load(failed?.id || idParam);
+if (idParam > 0 && !stored && !failed) return Astro.redirect('/yonetim/makaleler', 302);
+// "Diğer dilini kendim yazacağım": bağlı, boş bir yazı açar
+const source = !failed && !stored ? load(Number(Astro.url.searchParams.get('kaynak') || 0)) : null;
+const PAIR: Record<string, string> = { Makaleler: 'Articles', Haberler: 'News', Videolar: 'Videos', 'Makale ve Video': 'Article and Video', 'Fotoğraf Albümleri': 'Galleries' };
+const seed = source ? {
+  id: 0, lang: source.lang === 'tr' ? 'en' : 'tr', group_id: source.group_id, author_id: source.author_id, coauthor_ids: source.coauthor_ids,
+  cover_image: source.cover_image, published_at: source.published_at, tags_json: '[]', status: 'draft',
+  category: source.lang === 'tr' ? PAIR[source.category] || 'Articles' : Object.keys(PAIR).find((k) => PAIR[k] === source.category) || 'Makaleler',
+} : null;
+const article = failed || stored || seed;
+const isNew = !article?.id;
+const saved = Astro.url.searchParams.get('saved');
 
-const article = idParam > 0
-  ? (db.prepare(`SELECT * FROM articles WHERE id = ? LIMIT 1`).get(idParam) as any)
-  : null;
-
-const authors = db.prepare(`SELECT id, name FROM authors ORDER BY name ASC`).all() as Array<{ id: number; name: string }>;
+const authors = db.prepare(`SELECT id, name FROM authors`).all() as Array<{ id: number; name: string }>;
+const bare = (n: string) => n.replace(/^((Prof|Doç|Dr|Av)\.\s*)+/, '');
+authors.sort((a, b) => bare(a.name).localeCompare(bare(b.name), 'tr'));
+const coauthorIds = parseIds(article?.coauthor_ids);
 const seoEnabled = (db.prepare(`SELECT value FROM site_settings WHERE key = 'seo_assistant_enabled'`).get() as any)?.value !== 'false';
-
+const CATS: Record<string, string[]> = {
+  tr: ['Makaleler', 'Haberler', 'Videolar', 'Makale ve Video', 'Fotoğraf Albümleri', 'Türk Geleneksel Okçuluğu'],
+  en: ['Articles', 'News', 'Videos', 'Article and Video', 'Galleries'],
+};
+const wantedCat = article?.category || Astro.url.searchParams.get('kategori') || 'Makaleler';
+const revisions = stored ? (db.prepare('SELECT id, created_at, data_json FROM article_revisions WHERE article_id = ? ORDER BY id DESC LIMIT 12').all(stored.id) as any[]) : [];
+const siblings = stored ? (db.prepare("SELECT id, lang, title, status, auto_src FROM articles WHERE group_id = ? AND id != ? AND status != 'trash'").all(stored.group_id, stored.id) as any[]) : [];
+const missingLangs = stored ? (SUPPORTED_LANGS as string[]).filter((l) => l !== stored.lang && !siblings.some((s) => s.lang === l)) : [];
 let tagsStr = '';
-try {
-  tagsStr = JSON.parse(article?.tags_json || '[]').join(', ');
-} catch {}
-
-// Convert existing Markdown/HTML content to clean HTML for the WYSIWYG Quill editor
-const initialEditorHtml = article?.content_md
-  ? (article.content_md.trim().startsWith('<')
-      ? article.content_md
-      : (marked.parse(article.content_md, { async: false }) as string))
-  : '';
+try { tagsStr = JSON.parse(article?.tags_json || '[]').join(', '); } catch { /* boş */ }
+const status = article?.status === 'trash' ? 'draft' : article?.status || 'draft';
+const words = (s: string) => String(s || '').split(/\s+/).filter(Boolean).length;
 ---
 
-<AdminLayout title={article ? `Düzenle: ${article.title}` : 'Yeni Makale'} active="articles" username={admin.username}>
-  <style>
-    .ed-tabs {
-      display: flex;
-      gap: 6px;
-      border-bottom: 1px solid var(--adm-border);
-      margin-bottom: 18px;
-      padding-bottom: 10px;
-    }
-    .ed-tab {
-      border: 1px solid transparent;
-      background: transparent;
-      color: var(--adm-muted);
-      padding: 7px 14px;
-      border-radius: 7px;
-      font-size: 13px;
-      font-weight: 600;
-      font-family: inherit;
-      cursor: pointer;
-    }
-    .ed-tab.active {
-      background: var(--adm-muted-bg);
-      color: var(--adm-accent);
-      border-color: var(--adm-border);
-    }
-    .ed-pane { display: none; }
-    .ed-pane.active { display: block; }
+<AdminLayout title={isNew ? 'Yeni Yazı' : article.title} active="articles" username={admin.username}>
+  <form method="post" id="articleForm" action={isNew ? '/yonetim/makaleler/duzenle' : `/yonetim/makaleler/duzenle?id=${article.id}`}
+    data-updated={stored?.updated_at || ''} data-saved={saved && saved !== '0' ? '1' : ''} data-failed={failed ? '1' : ''}>
+    <input type="hidden" name="id" id="f_id" value={article?.id || 0} />
+    <input type="hidden" name="base" value={stored?.updated_at || ''} />
+    <input type="hidden" name="group_id" value={article?.group_id || ''} />
+    <input type="hidden" name="margin_items_json" id="f_margins_hidden" value={article?.margin_items_json || '[]'} />
 
-    .margin-row {
-      background: #FAF9F6;
-      border: 1px solid var(--adm-border);
-      border-radius: 8px;
-      padding: 12px;
-      margin-bottom: 10px;
-      display: grid;
-      grid-template-columns: 110px 110px 1fr auto;
-      gap: 8px;
-      align-items: start;
-    }
-    .ed-grid {
-      display: grid;
-      gap: 22px;
-      align-items: start;
-    }
-    @media (max-width: 1024px) {
-      .ed-grid { grid-template-columns: 1fr !important; }
-      .margin-row { grid-template-columns: 1fr; }
-    }
-  </style>
-
-  <div class="topbar">
-    <div>
-      <h1>{article ? 'Makale Düzenle' : 'Yeni Makale'}</h1>
-      <p class="topbar-sub">İçeriği yazın, görselleri ekleyin ve isterseniz diğer dillere otomatik çevirin</p>
+    <div class="ed-top">
+      <div class="ed-top-left">
+        <a href="/yonetim/makaleler" class="ed-back">← Yazılar</a>
+        <span class={`badge ${status === 'published' ? 'badge-green' : 'badge-amber'}`}>{isNew ? 'Yeni' : STATUS_TR[stored?.status || status]}</span>
+        <span id="dirtyMark" class="ed-dirty" hidden>Kaydedilmemiş değişiklik var</span>
+      </div>
+      <div class="ed-top-right">
+        {!isNew && <a href={`/${stored.lang}/makaleler/${stored.slug}${stored.status === 'published' ? '' : '?onizle=1'}`} target="_blank" id="previewLink" class="btn">{stored.status === 'published' ? 'Sitede Gör ↗' : 'Önizle ↗'}</a>}
+        <button type="submit" class="btn btn-primary" id="saveBtn" data-status={stored?.status || ''}>Kaydet</button>
+      </div>
     </div>
-    <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap;">
-      <label class="btn" style="font-weight:500;">
-        <input id="seoToggle" type="checkbox" checked={seoEnabled} style="margin:0;" />
-        <span>SEO Asistanı: <strong id="seoToggleLabel">{seoEnabled ? 'Açık' : 'Kapalı'}</strong></span>
-      </label>
-      {article && (
-        <a href={`/${article.lang}/makaleler/${article.slug}`} target="_blank" class="btn">Önizle ↗</a>
-      )}
-      <button type="submit" form="articleForm" class="btn btn-primary">Kaydet</button>
+
+    {source && <div class="note ok">“{source.title}” yazısının {source.lang === 'tr' ? 'İngilizcesini' : 'Türkçesini'} ekliyorsunuz. İki yazı birbirine bağlanır, okuyucu dil değiştirince diğerine geçer.</div>}
+    {saved === '1' && <div class="note ok" role="status">Kaydedildi. {stored?.status === 'published' ? 'Yazı sitede yayında.' : 'Bu yazı henüz sitede görünmüyor. Yayınlamak için sağdan “Yayında” seçip kaydedin.'}</div>}
+    {saved === 'geri' && <div class="note ok" role="status">Yazı eski haline getirildi. Bir önceki hali de geçmişte duruyor.</div>}
+    {errorMsg && <div class="note bad" role="alert">{errorMsg} Yazdıklarınız aşağıda duruyor.</div>}
+    {stored?.status === 'trash' && <div class="note bad">Bu yazı çöp kutusunda. Kaydederseniz taslak olarak geri gelir.</div>}
+    <div id="restoreBar" class="note warn" hidden>
+      <span id="restoreText"></span>
+      <button type="button" class="btn btn-sm btn-primary" id="restoreYes">Geri getir</button>
+      <button type="button" class="btn btn-sm" id="restoreNo">Sil</button>
     </div>
-  </div>
 
-  {savedMsg && <div style="background:#E3F3EA; border:1px solid #B7DEC8; color:#165B3F; padding:12px 15px; border-radius:8px; margin-bottom:16px; font-size:13.5px;">{savedMsg}</div>}
-  {errorMsg && <div style="background:#FDF2F2; border:1px solid #F3C6C6; color:#9F2A2A; padding:12px 15px; border-radius:8px; margin-bottom:16px; font-size:13.5px;">{errorMsg}</div>}
+    <div class="ed-layout">
+      <div class="ed-main">
+        <section class="card">
+          <label class="fl" for="f_title" style="margin-top:0;">Başlık</label>
+          <input type="text" name="title" id="f_title" value={article?.title || ''} required autocomplete="off" class="ed-title" />
 
-  <div id="editorLayout" class="ed-grid" style={`grid-template-columns:${seoEnabled ? '1fr 345px' : '1fr'};`}>
-    <form method="post" class="card" id="articleForm">
-      <input type="hidden" name="id" id="f_id" value={article?.id || 0} />
-      <input type="hidden" name="margin_items_json" id="f_margins_hidden" value={article?.margin_items_json || '[]'} />
+          <label class="fl" for="f_tldr">Kısa özet</label>
+          <textarea name="tldr" id="f_tldr" rows="3">{article?.tldr || ''}</textarea>
+          <p class="ed-hint">Yazının en başındaki kutuda görünür. İlk cümlesi listelerde başlığın altına da gelir. Boş bırakırsanız kutu çıkmaz, listelere yazının ilk cümlesi gelir.</p>
 
-      <!-- Clean 3-Tab Editor Navigation -->
-      <div class="ed-tabs" role="tablist">
-        <button type="button" class="ed-tab active" data-pane="pane-content">1. Yazı &amp; İçerik</button>
-        <button type="button" class="ed-tab" data-pane="pane-media">2. Kapak &amp; Kenar Görselleri</button>
-        <button type="button" class="ed-tab" data-pane="pane-seo">3. SEO, Çeviri &amp; 301</button>
+          <div class="ed-label-row">
+            <span class="fl">Yazı</span>
+            <label class="btn btn-sm ed-file">Word veya PDF’ten aktar
+              <input type="file" id="docImportInput" accept=".docx,.doc,.pdf" />
+            </label>
+          </div>
+          <div class="ed-editor">
+            <div id="edToolbar">
+              <select class="ql-header" title="Yazı türü"><option value="2">Başlık</option><option value="3">Alt başlık</option><option selected>Normal yazı</option></select>
+              <button type="button" class="ql-bold" title="Kalın" aria-label="Kalın"></button>
+              <button type="button" class="ql-italic" title="İtalik" aria-label="İtalik"></button>
+              <button type="button" class="ql-blockquote" title="Alıntı" aria-label="Alıntı"></button>
+              <button type="button" class="ql-list" value="ordered" title="Numaralı liste" aria-label="Numaralı liste"></button>
+              <button type="button" class="ql-list" value="bullet" title="Noktalı liste" aria-label="Noktalı liste"></button>
+              <button type="button" class="ql-link" title="Bağlantı" aria-label="Bağlantı"></button>
+              <button type="button" class="ql-clean" title="Biçimi temizle" aria-label="Biçimi temizle"></button>
+              <span class="ed-tb-sep"></span>
+              <button type="button" class="ql-image ed-tb-text">Fotoğraf</button>
+              <button type="button" class="ql-video ed-tb-text">Video</button>
+              <button type="button" class="ql-album ed-tb-text">Albüm</button>
+            </div>
+            <div id="quillEditor"></div>
+          </div>
+          <textarea name="content_md" id="f_content" hidden>{article?.content_md || ''}</textarea>
+          <p class="ed-hint">Fotoğrafa tıklayınca açıklamasını yazabilirsiniz. Fotoğrafın altına “Resim 1: …” diye yazarsanız o satır da sitede italik görünür.</p>
+        </section>
+
+        <details class="card ed-fold">
+          <summary>Kenar notları ve kenar fotoğrafları <span class="badge badge-gray" id="marginCount"></span></summary>
+          <p class="ed-hint" style="margin:0 0 12px;">Bilgisayarda yazının sağında ve solunda görünür. İki yana dengeli dağıtın.</p>
+          <div id="marginBuilder"></div>
+          <div class="ed-row">
+            <button type="button" class="btn btn-sm" id="addQuoteRow">Alıntı ekle</button>
+            <button type="button" class="btn btn-sm" id="addPhotoRow">Fotoğraf ekle</button>
+          </div>
+        </details>
+
+        <details class="card ed-fold" id="seoFold">
+          <summary>Google görünümü <span id="seoScore" class="badge badge-gray" hidden></span></summary>
+          <div class="ed-google" aria-hidden="true"><div id="gUrl"></div><div id="gTitle"></div><div id="gDesc"></div></div>
+          <label class="fl" for="f_mtitle">Google’da görünecek başlık</label>
+          <input type="text" name="meta_title" id="f_mtitle" value={article?.meta_title || ''} placeholder="Boş bırakırsanız yazının başlığı kullanılır" />
+          <label class="fl" for="f_mdesc">Google’da görünecek açıklama</label>
+          <textarea name="meta_description" id="f_mdesc" rows="2" placeholder="Boş bırakırsanız özetin başı kullanılır">{article?.meta_description || ''}</textarea>
+          <label class="fl" for="f_kw">Aranmasını istediğiniz kelime</label>
+          <input type="text" name="focus_keyword" id="f_kw" value={article?.focus_keyword || ''} placeholder="ör. zihgîr kullanımı" />
+          <label class="ed-check"><input id="seoToggle" type="checkbox" checked={seoEnabled} /> Önerileri göster</label>
+          <div id="seoPanel" hidden={!seoEnabled}><div id="seoIssues"></div><div id="seoInternalLinks"></div></div>
+        </details>
+
+        <details class="card ed-fold">
+          <summary>Adres ve gelişmiş ayarlar</summary>
+          <label class="fl" for="f_slug">Yazının adresi</label>
+          <input type="text" name="slug" id="f_slug" value={article?.slug || ''} spellcheck="false" placeholder="Boş bırakırsanız başlıktan oluşturulur" />
+          <p class="ed-hint">Yayındaki yazının adresini değiştirirseniz eski adres yenisine yönlenir.</p>
+          <label class="fl" for="f_legacy">Eski sitedeki sayfa numarası</label>
+          <input type="number" name="legacy_id" id="f_legacy" value={article?.legacy_id || ''} />
+          <p class="ed-hint">Eski tirendaz.com bağlantılarının çalışması için. Yeni yazılarda boş kalmalı.</p>
+        </details>
       </div>
 
-      <!-- TAB 1: CONTENT -->
-      <div id="pane-content" class="ed-pane active">
-        <!-- Word (.docx) / PDF (.pdf) Ordered Document Importer -->
-        <div style="background:#F3F7F5; border:1px dashed #9AB9AA; border-radius:8px; padding:12px 16px; margin-bottom:18px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px;">
-          <div>
-            <strong style="font-size:13.5px; color:#1E4D3B;">Word (.docx) veya PDF (.pdf) Dosyasından Aktar</strong>
-            <div id="docImportStatus" style="font-size:12px; color:#4A5D54; margin-top:2px;">
-              Belgedeki yazılar ve gömülü fotoğraflar orijinal sırası korunarak editöre aktarılır.
+      <aside class="ed-side">
+        <section class="card">
+          <h2 class="card-title">Yayın</h2>
+          <div class="ed-status" role="radiogroup" aria-label="Durum">
+            {[['draft', 'Taslak', 'Sitede görünmez'], ['published', 'Yayında', 'Herkes görür'], ['archived', 'Arşiv', 'Siteden kaldırılmış']].map(([v, l, d]) => (
+              <label><input type="radio" name="status" value={v} checked={status === v} /><span><strong>{l}</strong><small>{d}</small></span></label>
+            ))}
+          </div>
+          <label class="fl" for="f_date">Tarih</label>
+          <input type="date" name="published_at" id="f_date" value={(article?.published_at || todayTR()).slice(0, 10)} max={todayTR()} required />
+          <div class="ed-two">
+            <div>
+              <label class="fl" for="f_lang">Dil</label>
+              <select name="lang" id="f_lang">
+                {SUPPORTED_LANGS.map((l) => <option value={l} selected={(article?.lang || 'tr') === l}>{l === 'tr' ? 'Türkçe' : 'İngilizce'}</option>)}
+              </select>
+            </div>
+            <div>
+              <label class="fl" for="f_cat">Bölüm</label>
+              <select name="category" id="f_cat" data-cats={JSON.stringify(CATS)} data-value={wantedCat}></select>
             </div>
           </div>
-          <label class="btn btn-sm btn-primary" style="cursor:pointer;">
-            <span>Dosya Seç (.docx / .pdf)</span>
-            <input type="file" id="docImportInput" accept=".docx,.pdf,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document" style="display:none;" />
-          </label>
-        </div>
+          <label class="fl" for="f_author">Yazar</label>
+          <select name="author_id" id="f_author" required>
+            <option value="">Seçiniz</option>
+            <option value="yeni">+ Yeni yazar ekle…</option>
+            {authors.map((a) => <option value={a.id} selected={article ? article.author_id === a.id : a.name === 'Tirendâz'}>{a.name}</option>)}
+          </select>
+          <label class="fl" for="f_coauthor">Ortak yazarlar</label>
+          <div id="coauthors" data-ids={JSON.stringify(coauthorIds)}></div>
+          <select id="f_coauthor"><option value="">Ortak yazar ekle…</option><option value="yeni">+ Yeni yazar ekle…</option>{authors.map((a) => <option value={a.id}>{a.name}</option>)}</select>
+          <label class="fl" for="f_tags">Etiketler</label>
+          <input type="text" name="tags" id="f_tags" value={tagsStr} placeholder="zihgîr, menzil" />
+          <p class="ed-hint">Virgülle ayırın.</p>
+          <div id="checkBox" class="ed-checks" hidden><strong>Yayınlamadan önce bakın</strong><ul id="checkList"></ul></div>
+        </section>
 
-        <div style="display:grid; grid-template-columns:1fr 1fr 1fr 1fr; gap:12px;">
-          <div>
-            <label class="fl" style="margin-top:0;">Dil</label>
-            <select name="lang" id="f_lang">
-              {SUPPORTED_LANGS.map((l) => (
-                <option value={l} selected={(article?.lang || 'tr') === l}>{l.toUpperCase()}</option>
-              ))}
-            </select>
+        <section class="card">
+          <h2 class="card-title">Kapak fotoğrafı</h2>
+          <div class="ed-cover" id="coverBox">
+            <img id="coverPreview" src={article?.cover_image || '/images/kapak-yok.svg'} alt="Kapak önizlemesi" />
           </div>
-          <div>
-            <label class="fl" style="margin-top:0;">Durum</label>
-            <select name="status">
-              <option value="published" selected={article?.status === 'published'}>Yayında</option>
-              <option value="draft" selected={!article || article?.status === 'draft'}>Taslak</option>
-              <option value="archived" selected={article?.status === 'archived'}>Arşiv</option>
-            </select>
+          <div class="ed-row">
+            <button type="button" class="btn btn-sm" id="coverPick">Bilgisayardan seç</button>
+            <button type="button" class="btn btn-sm" id="coverFromBody">Yazıdaki ilk fotoğraf</button>
           </div>
-          <div>
-            <label class="fl" style="margin-top:0;">Yazar</label>
-            <select name="author_id">
-              <option value="">Seçiniz</option>
-              {authors.map((a) => (
-                <option value={a.id} selected={article?.author_id === a.id}>{a.name}</option>
-              ))}
-            </select>
-          </div>
-          <div>
-            <label class="fl" style="margin-top:0;">Yazım / Yayın Tarihi</label>
-            <input type="text" name="published_at" value={article?.published_at || new Date().toISOString().slice(0, 10)} placeholder="YYYY-MM-DD" />
-          </div>
-        </div>
+          <label class="fl" for="f_cover">Fotoğraf adresi</label>
+          <input type="text" name="cover_image" id="f_cover" value={article?.cover_image || ''} spellcheck="false" placeholder="Kendiliğinden dolar" />
+          <label class="fl" for="f_covercap">Kapak açıklaması</label>
+          <input type="text" name="cover_caption" id="f_covercap" value={article?.cover_caption || ''} />
+        </section>
 
-        <label class="fl">Makale Başlığı</label>
-        <input type="text" name="title" id="f_title" value={article?.title || ''} required style="font-family:var(--font-serif); font-size:19px; font-weight:600;" />
-
-        <label class="fl">Kısa Spot / Alt Başlık</label>
-        <input type="text" name="subtitle" id="f_subtitle" value={article?.subtitle || ''} />
-
-        <label class="fl">Kısa Özet (TL;DR — Makale başında ve GEO için görünür)</label>
-        <textarea name="tldr" id="f_tldr" rows="2">{article?.tldr || ''}</textarea>
-
-        <div style="display:grid; grid-template-columns:1fr 1fr; gap:12px;">
-          <div>
-            <label class="fl">Kategori / Bölüm</label>
-            <input type="text" name="category" list="catOptions" value={article?.category || 'Makaleler'} />
-            <datalist id="catOptions">
-              <option value="Makaleler"></option>
-              <option value="Videolar"></option>
-              <option value="Haberler"></option>
-              <option value="Fotoğraf Albümleri"></option>
-              <option value="Kitaplar"></option>
-              <option value="Türk Geleneksel Okçuluğu"></option>
-              <option value="Articles"></option>
-              <option value="Videos"></option>
-              <option value="News"></option>
-              <option value="Galleries"></option>
-              <option value="Books"></option>
-            </datalist>
-          </div>
-          <div>
-            <label class="fl">Etiketler (virgülle ayırın)</label>
-            <input type="text" name="tags" value={tagsStr} placeholder="zihgîr, menzil, okçuluk" />
-          </div>
-        </div>
-
-        <label class="fl">Makale / Video İçeriği (Görsel Editör — YouTube linki yapıştırırsanız sitede otomatik oynatıcı açılır)</label>
-        <div id="quillEditor" style="min-height:360px; background:#fff;" set:html={initialEditorHtml} />
-        <textarea name="content_md" id="f_content" style="display:none;">{article?.content_md || ''}</textarea>
-      </div>
-
-      <!-- TAB 2: COVER & VISUAL EXARC MARGIN BUILDER -->
-      <div id="pane-media" class="ed-pane">
-        <div style="display:grid; grid-template-columns:1fr 220px; gap:18px; align-items:start;">
-          <div>
-            <label class="fl" style="margin-top:0;">Kapak Görseli URL</label>
-            <input type="text" name="cover_image" id="f_cover" value={article?.cover_image || ''} placeholder="https://... veya dosya yükleyin" />
-            <input type="file" id="coverUpload" accept="image/jpeg,image/png,image/webp" style="margin-top:8px; font-size:12.5px;" />
-
-            <label class="fl">Kapak Görseli Alt Yazısı</label>
-            <input type="text" name="cover_caption" value={article?.cover_caption || ''} />
-          </div>
-          <div style="border:1px solid var(--adm-border); border-radius:8px; overflow:hidden; background:#FAF9F6; aspect-ratio:16/10; display:flex; align-items:center; justify-content:center;">
-            <img id="coverPreview" src={article?.cover_image || ''} alt="Kapak önizleme" style={`width:100%; height:100%; object-fit:cover; display:${article?.cover_image ? 'block' : 'none'};`} />
-            <span id="coverEmpty" style={`font-size:12px; color:var(--adm-muted); display:${article?.cover_image ? 'none' : 'block'};`}>Önizleme</span>
-          </div>
-        </div>
-
-        <hr style="border:none; border-top:1px solid var(--adm-border); margin:24px 0 18px;" />
-
-        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px; flex-wrap:wrap; gap:8px;">
-          <div>
-            <strong style="font-size:14.5px;">Sol / Sağ Kenar Fotoğraf &amp; Alıntıları (EXARC Düzeni)</strong>
-            <div style="font-size:12px; color:var(--adm-muted);">Okuyucu aşağı kaydırdıkça makalenin yanlarında beliren tırnak içi alıntılar ve fotoğraflar</div>
-          </div>
-          <div style="display:flex; gap:6px;">
-            <button type="button" class="btn btn-sm" id="addQuoteRow">+ Alıntı Ekle</button>
-            <button type="button" class="btn btn-sm" id="addPhotoRow">+ Fotoğraf Ekle</button>
-          </div>
-        </div>
-        <div id="marginBuilder"></div>
-      </div>
-
-      <!-- TAB 3: SEO, TRANSLATION & 301 -->
-      <div id="pane-seo" class="ed-pane">
-        {article && (
-          <div style="background:#F3F7F5; border:1px solid #D3E4DC; border-radius:8px; padding:14px 16px; margin-bottom:18px;">
-            <div style="font-size:13.5px; font-weight:600; color:#1E4D3B; margin-bottom:6px;">Tek Tıkla Otomatik Çeviri (Terminoloji Korumalı · Ücretsiz · LLM Yok)</div>
-            <div style="font-size:12.5px; color:#485952; margin-bottom:10px;">Okçuluk terimleri korunarak seçtiğiniz dilde bağlı bir taslak oluşturur.</div>
-            <div style="display:flex; gap:8px; flex-wrap:wrap;">
-              {SUPPORTED_LANGS.filter((l) => l !== article.lang).map((target) => (
-                <button type="button" class="btn btn-sm translate-now-btn" data-target={target}>
-                  {target.toUpperCase()} Diline Çevir
-                </button>
-              ))}
-            </div>
-          </div>
+        {!isNew && (
+          <section class="card">
+            <h2 class="card-title">Diğer dili</h2>
+            {siblings.map((s) => <p class="ed-sib"><a href={`/yonetim/makaleler/duzenle?id=${s.id}`}>{s.lang.toUpperCase()}: {s.title}</a> <span class="badge badge-gray">{STATUS_TR[s.status]}</span></p>)}
+            {siblings.some((s) => s.auto_src) && <p class="ed-hint">İngilizcesi otomatik çevrildi. Bu yazıyı değiştirip kaydederseniz o da yenilenir. İngilizcesini elle düzeltirseniz bir daha otomatik değişmez.</p>}
+            {stored.auto_src && <p class="ed-hint">Bu sayfa otomatik çevrildi. Kaydettiğiniz an sizin haliniz geçerli olur ve bir daha otomatik değişmez.</p>}
+            {missingLangs.includes('en') && stored.status !== 'published' && <p class="ed-hint">Yazı yayınlanınca İngilizcesi kendiliğinden oluşur.</p>}
+            {missingLangs.map((l) => (
+              <>
+                <button type="button" class="btn btn-sm translate-now-btn" data-target={l}>{l === 'en' ? 'İngilizce' : 'Türkçe'} taslak oluştur</button>
+                <p class="ed-hint">Otomatik çevrilir ve taslak olarak açılır. Okuyup düzeltmeden yayınlamayın.</p>
+                <a class="btn btn-sm" style="margin-top:10px;" href={`/yonetim/makaleler/duzenle?kaynak=${stored.id}`}>{l === 'en' ? 'İngilizcesi' : 'Türkçesi'} hazır, ben ekleyeceğim</a>
+              </>
+            ))}
+          </section>
         )}
+      </aside>
+    </div>
+  </form>
 
-        <label class="fl" style="margin-top:0;">Odak Anahtar Kelime</label>
-        <input type="text" name="focus_keyword" id="f_kw" value={article?.focus_keyword || ''} placeholder="ör. zihgîr kullanımı" />
+  {revisions.length > 0 && (
+    <details class="card ed-fold ed-history">
+      <summary>Önceki halleri <span class="badge badge-gray">{revisions.length}</span></summary>
+      <p class="ed-hint" style="margin:0 0 10px;">Her kayıttan önceki hal burada saklanır. Bir sorun olursa geri dönebilirsiniz.</p>
+      {revisions.map((r) => {
+        const d = JSON.parse(r.data_json);
+        return (
+          <form method="post" class="ed-rev" onsubmit="return confirm('Yazı bu eski haline dönsün mü? Şimdiki hali de geçmişte saklanır.');">
+            <input type="hidden" name="action" value="restore" />
+            <input type="hidden" name="revision" value={r.id} />
+            <span><strong>{trDate(r.created_at)}</strong> tarihine kadarki hali<br /><small>{d.title} · {words(d.content_md)} kelime</small></span>
+            <button type="submit" class="btn btn-sm">Bu hale dön</button>
+          </form>
+        );
+      })}
+    </details>
+  )}
 
-        <label class="fl">Meta Başlık (Google arama başlığı — ideal 35–60 karakter)</label>
-        <input type="text" name="meta_title" id="f_mtitle" value={article?.meta_title || ''} />
-
-        <label class="fl">Meta Açıklama (Google özeti — ideal 110–155 karakter)</label>
-        <textarea name="meta_description" id="f_mdesc" rows="2">{article?.meta_description || ''}</textarea>
-
-        <div style="display:grid; grid-template-columns:1.2fr 0.9fr 0.7fr; gap:12px;">
-          <div>
-            <label class="fl">URL Slug (boş bırakılırsa otomatik)</label>
-            <input type="text" name="slug" id="f_slug" value={article?.slug || ''} />
-          </div>
-          <div>
-            <label class="fl">Çeviri Grup ID</label>
-            <input type="text" name="group_id" value={article?.group_id || ''} placeholder="otomatik" />
-          </div>
-          <div>
-            <label class="fl">Eski WP page_id (301)</label>
-            <input type="number" name="legacy_id" value={article?.legacy_id || ''} placeholder="örn. 681" />
-          </div>
-        </div>
+  <dialog id="edDialog" class="ed-dialog"></dialog>
+  <dialog id="authorDialog" class="ed-dialog" aria-labelledby="adTitle">
+    <form id="authorForm" autocomplete="off">
+      <h2 id="adTitle">Yeni yazar</h2>
+      <label class="fl" for="adName">Adı soyadı</label>
+      <input type="text" id="adName" name="name" required minlength="3" placeholder="Unvanı varsa başına yazın: Dr. …" />
+      <label class="fl" for="adMail">E-postası</label>
+      <input type="email" id="adMail" name="email" />
+      <p class="ed-hint">Sitede yazının başında görünür. İstemiyorsa boş bırakın.</p>
+      <label class="fl" for="adAff">Kurumu</label>
+      <input type="text" id="adAff" name="affiliation" />
+      <label class="fl" for="adBio">Kısa özgeçmişi</label>
+      <textarea id="adBio" name="bio_tr" rows="3"></textarea>
+      <div class="ed-margin-photo" style="margin-top:12px;">
+        <img id="adPhoto" src="/images/tirendaz-logo.png" alt="" style="width:52px; height:52px; border-radius:50%;" />
+        <button type="button" class="btn btn-sm" id="adPick">Fotoğraf seç</button>
       </div>
-
-      <div style="margin-top:22px; padding-top:16px; border-top:1px solid var(--adm-border); display:flex; gap:10px;">
-        <button type="submit" class="btn btn-primary">Değişiklikleri Kaydet</button>
-        <a href="/yonetim/makaleler" class="btn">Makalelere Dön</a>
+      <p class="ed-hint">Yalnızca adı yeterli. Kalanları sonra Yazarlar sayfasından da ekleyebilirsiniz.</p>
+      <p id="adErr" class="note bad" role="alert" hidden></p>
+      <div class="ed-dialog-actions">
+        <button type="button" class="btn" id="adCancel">Vazgeç</button>
+        <button type="submit" class="btn btn-primary" id="adSave">Yazarı ekle</button>
       </div>
     </form>
+  </dialog>
+  <div id="edToast" class="ed-toast" role="status" aria-live="polite"></div>
 
-    <!-- Live Rule-Based SEO Assistant -->
-    <aside id="seoPanel" class="card" style={`position:sticky; top:78px; display:${seoEnabled ? 'block' : 'none'};`}>
-      <div style="display:flex; justify-content:space-between; align-items:center; padding-bottom:12px; border-bottom:1px solid var(--adm-border); margin-bottom:12px;">
-        <div>
-          <strong style="font-size:14.5px;">Canlı SEO Asistanı</strong>
-          <div style="font-size:11.5px; color:var(--adm-muted);">Kural tabanlı · Sıfır LLM</div>
-        </div>
-        <span id="seoScore" class="badge badge-green" style="font-size:14px; padding:5px 12px;">— / 100</span>
-      </div>
-      <div id="seoStats" style="font-size:12px; color:var(--adm-muted); margin-bottom:12px;">Analiz bekleniyor...</div>
-      <div id="seoIssues" style="display:flex; flex-direction:column; gap:8px;"></div>
-      <div id="seoInternalLinks" style="margin-top:14px;"></div>
-    </aside>
-  </div>
-
-  <script is:inline>
-    (function () {
-      // 1. Clean 3-tab switching
-      document.querySelectorAll('.ed-tab').forEach(function (tab) {
-        tab.addEventListener('click', function () {
-          var target = tab.getAttribute('data-pane');
-          document.querySelectorAll('.ed-tab').forEach(function (t) { t.classList.toggle('active', t === tab); });
-          document.querySelectorAll('.ed-pane').forEach(function (p) { p.classList.toggle('active', p.id === target); });
-        });
-      });
-
-      // 2. Visual EXARC Margin Builder (no raw JSON editing!)
-      var hiddenMargins = document.getElementById('f_margins_hidden');
-      var builder = document.getElementById('marginBuilder');
-      var marginItems = [];
-      try { marginItems = JSON.parse(hiddenMargins.value || '[]'); } catch (e) { marginItems = []; }
-
-      function syncMargins() {
-        hiddenMargins.value = JSON.stringify(marginItems);
-      }
-
-      function renderMargins() {
-        builder.innerHTML = '';
-        if (marginItems.length === 0) {
-          builder.innerHTML = '<p style="font-size:13px; color:#6B7280; margin:0;">Henüz kenar alıntısı veya fotoğrafı eklenmedi.</p>';
-          return;
-        }
-        marginItems.forEach(function (item, idx) {
-          var row = document.createElement('div');
-          row.className = 'margin-row';
-
-          var sideSel = document.createElement('select');
-          sideSel.innerHTML = '<option value="left">Sol Kenar</option><option value="right">Sağ Kenar</option>';
-          sideSel.value = item.side || 'right';
-          sideSel.addEventListener('change', function () { item.side = sideSel.value; syncMargins(); });
-
-          var typeBadge = document.createElement('span');
-          typeBadge.className = 'badge badge-gray';
-          typeBadge.style.marginTop = '8px';
-          typeBadge.textContent = item.type === 'quote' ? 'Alıntı' : 'Fotoğraf';
-
-          var fields = document.createElement('div');
-          fields.style.display = 'flex';
-          fields.style.flexDirection = 'column';
-          fields.style.gap = '6px';
-
-          if (item.type === 'quote') {
-            var qIn = document.createElement('textarea');
-            qIn.rows = 2;
-            qIn.placeholder = 'Tırnak içi vurgu alıntısı...';
-            qIn.value = item.text || '';
-            qIn.addEventListener('input', function () { item.text = qIn.value; syncMargins(); });
-            var sIn = document.createElement('input');
-            sIn.type = 'text';
-            sIn.placeholder = 'Kaynak (ör. 16. yy Risale)';
-            sIn.value = item.source || '';
-            sIn.addEventListener('input', function () { item.source = sIn.value; syncMargins(); });
-            fields.append(qIn, sIn);
-          } else {
-            var uIn = document.createElement('input');
-            uIn.type = 'text';
-            uIn.placeholder = 'Fotoğraf URL';
-            uIn.value = item.imageUrl || '';
-            uIn.addEventListener('input', function () { item.imageUrl = uIn.value; syncMargins(); });
-            var cIn = document.createElement('input');
-            cIn.type = 'text';
-            cIn.placeholder = 'Fotoğraf açıklaması';
-            cIn.value = item.caption || '';
-            cIn.addEventListener('input', function () { item.caption = cIn.value; syncMargins(); });
-            fields.append(uIn, cIn);
-          }
-
-          var delBtn = document.createElement('button');
-          delBtn.type = 'button';
-          delBtn.className = 'btn btn-sm btn-danger';
-          delBtn.textContent = 'Kaldır';
-          delBtn.addEventListener('click', function () {
-            marginItems.splice(idx, 1);
-            syncMargins();
-            renderMargins();
-          });
-
-          row.append(sideSel, typeBadge, fields, delBtn);
-          builder.appendChild(row);
-        });
-      }
-      renderMargins();
-
-      document.getElementById('addQuoteRow').addEventListener('click', function () {
-        marginItems.push({ side: 'right', type: 'quote', text: '', source: '' });
-        syncMargins(); renderMargins();
-      });
-      document.getElementById('addPhotoRow').addEventListener('click', function () {
-        marginItems.push({ side: 'left', type: 'photo', imageUrl: '', caption: '' });
-        syncMargins(); renderMargins();
-      });
-
-      // 3. Cover upload & preview
-      var coverIn = document.getElementById('f_cover');
-      var coverPrev = document.getElementById('coverPreview');
-      var coverEmpty = document.getElementById('coverEmpty');
-      function updatePreview(url) {
-        if (url) {
-          coverPrev.src = url;
-          coverPrev.style.display = 'block';
-          coverEmpty.style.display = 'none';
-        } else {
-          coverPrev.style.display = 'none';
-          coverEmpty.style.display = 'block';
-        }
-      }
-      coverIn.addEventListener('input', function () { updatePreview(coverIn.value); });
-      document.getElementById('coverUpload').addEventListener('change', function (e) {
-        var f = e.target.files && e.target.files[0];
-        if (!f) return;
-        var fd = new FormData();
-        fd.append('file', f);
-        fetch('/api/admin/upload', { method: 'POST', body: fd })
-          .then(function (r) { return r.json(); })
-          .then(function (d) {
-            if (d.ok && d.url) { coverIn.value = d.url; updatePreview(d.url); }
-            else alert(d.error || 'Yükleme başarısız');
-          });
-      });
-
-      // 4. Live Rule-Based SEO Assistant + 1-Click Toggle
-      var toggle = document.getElementById('seoToggle');
-      var toggleLabel = document.getElementById('seoToggleLabel');
-      var layout = document.getElementById('editorLayout');
-      var panel = document.getElementById('seoPanel');
-
-      function runSeo() {
-        if (!toggle || !toggle.checked) return;
-        fetch('/api/admin/seo-analyze', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            articleId: Number(document.getElementById('f_id').value || 0) || undefined,
-            lang: document.getElementById('f_lang').value,
-            title: document.getElementById('f_title').value,
-            slug: document.getElementById('f_slug').value,
-            subtitle: document.getElementById('f_subtitle').value,
-            tldr: document.getElementById('f_tldr').value,
-            contentMd: document.getElementById('f_content').value,
-            focusKeyword: document.getElementById('f_kw').value,
-            metaTitle: document.getElementById('f_mtitle').value,
-            metaDescription: document.getElementById('f_mdesc').value
-          })
-        })
-          .then(function (r) { return r.json(); })
-          .then(function (data) {
-            if (!data.enabled) return;
-            var scoreEl = document.getElementById('seoScore');
-            scoreEl.textContent = data.score + ' / 100';
-            scoreEl.className = 'badge ' + (data.score >= 80 ? 'badge-green' : 'badge-amber');
-            document.getElementById('seoStats').textContent = data.wordCount + ' kelime · ~' + data.readingTimeMin + ' dk okuma';
-
-            var box = document.getElementById('seoIssues');
-            box.innerHTML = '';
-            (data.issues || []).forEach(function (iss) {
-              var div = document.createElement('div');
-              var bg = iss.level === 'ok' ? '#ECF7F1' : (iss.level === 'info' ? '#EEF4FB' : '#FDF6E7');
-              var brd = iss.level === 'ok' ? '#1E4D3B' : (iss.level === 'info' ? '#2563EB' : '#C68B2C');
-              div.style.cssText = 'padding:9px 11px; border-radius:6px; font-size:12.5px; line-height:1.45; background:' + bg + '; border-left:3px solid ' + brd + ';';
-              div.innerHTML = '<strong>' + iss.category + ':</strong> ' + iss.message;
-              if (iss.replaceFrom && iss.replaceTo) {
-                var applyBtn = document.createElement('button');
-                applyBtn.type = 'button';
-                applyBtn.className = 'btn btn-sm';
-                applyBtn.style.marginTop = '6px';
-                applyBtn.textContent = '"' + iss.replaceFrom + '" → "' + iss.replaceTo + '" Uygula';
-                applyBtn.addEventListener('click', function () {
-                  var re = new RegExp(iss.replaceFrom, 'gi');
-                  document.getElementById('f_content').value = document.getElementById('f_content').value.replace(re, iss.replaceTo);
-                  document.getElementById('f_title').value = document.getElementById('f_title').value.replace(re, iss.replaceTo);
-                  runSeo();
-                });
-                div.appendChild(document.createElement('br'));
-                div.appendChild(applyBtn);
-              }
-              box.appendChild(div);
-            });
-
-            var linksBox = document.getElementById('seoInternalLinks');
-            if (data.internalLinks && data.internalLinks.length > 0) {
-              linksBox.innerHTML = '<strong style="font-size:12.5px;">İç Bağlantı Önerileri:</strong>' +
-                '<ul style="margin:6px 0 0; padding-left:16px; font-size:12px; color:#374151;">' +
-                data.internalLinks.map(function (l) {
-                  return '<li>[' + l.title + '](/' + l.lang + '/makaleler/' + l.slug + ')</li>';
-                }).join('') + '</ul>';
-            } else {
-              linksBox.innerHTML = '';
-            }
-          });
-      }
-
-      if (toggle) {
-        toggle.addEventListener('change', function () {
-          var on = toggle.checked;
-          toggleLabel.textContent = on ? 'Açık' : 'Kapalı';
-          panel.style.display = on ? 'block' : 'none';
-          layout.style.gridTemplateColumns = on ? '1fr 345px' : '1fr';
-          fetch('/api/admin/toggle-seo', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ enabled: on })
-          }).then(function () { if (on) runSeo(); });
-        });
-      }
-
-      var timer;
-      ['f_title', 'f_slug', 'f_subtitle', 'f_tldr', 'f_content', 'f_kw', 'f_mtitle', 'f_mdesc', 'f_lang'].forEach(function (id) {
-        var el = document.getElementById(id);
-        if (el) el.addEventListener('input', function () {
-          clearTimeout(timer);
-          timer = setTimeout(runSeo, 450);
-        });
-      });
-      runSeo();
-
-      // 5. 1-Click Auto-Translate
-      document.querySelectorAll('.translate-now-btn').forEach(function (btn) {
-        btn.addEventListener('click', function () {
-          var id = Number(document.getElementById('f_id').value || 0);
-          var target = btn.getAttribute('data-target');
-          btn.disabled = true;
-          btn.textContent = 'Çevriliyor...';
-          fetch('/api/admin/translate', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ articleId: id, targetLang: target })
-          })
-            .then(function (r) { return r.json(); })
-            .then(function (d) {
-              if (d.ok && d.editUrl) window.location.href = d.editUrl;
-              else { alert(d.error || 'Çeviri hatası'); btn.disabled = false; }
-            });
-        });
-      });
-
-      // Expose runSeo & updatePreview for EasyMDE & Doc Importer module below
-      window.__tirendazEditorHooks = { runSeo: runSeo, updatePreview: updatePreview };
-    })();
-  </script>
-
-  <!-- Quill True WYSIWYG Editor + Ordered .docx/.pdf Importer -->
   <script>
-    import Quill from 'quill';
-    import 'quill/dist/quill.snow.css';
-
-    const editorHost = document.getElementById('quillEditor');
-    const hiddenContent = document.getElementById('f_content') as HTMLTextAreaElement | null;
-
-    if (editorHost && hiddenContent) {
-      const quill = new Quill(editorHost, {
-        theme: 'snow',
-        placeholder: 'Makalenizi buraya yazın veya yukarıdan Word (.docx) / PDF yükleyin…',
-        modules: {
-          toolbar: {
-            container: [
-              [{ header: [2, 3, false] }],
-              ['bold', 'italic', 'underline', 'blockquote'],
-              [{ list: 'ordered' }, { list: 'bullet' }],
-              ['link', 'image'],
-              ['clean'],
-            ],
-            handlers: {
-              image: function () {
-                const input = document.createElement('input');
-                input.type = 'file';
-                input.accept = 'image/jpeg,image/png,image/webp';
-                input.click();
-                input.onchange = async () => {
-                  const file = input.files?.[0];
-                  if (!file) return;
-                  const fd = new FormData();
-                  fd.append('file', file);
-                  const res = await fetch('/api/admin/upload', { method: 'POST', body: fd });
-                  const d = await res.json();
-                  if (d.ok && d.url) {
-                    const range = quill.getSelection(true);
-                    quill.insertEmbed(range ? range.index : quill.getLength(), 'image', d.url);
-                  } else {
-                    alert(d.error || 'Görsel yüklenemedi');
-                  }
-                };
-              },
-            },
-          },
-        },
-      });
-
-      const syncToHidden = () => {
-        hiddenContent.value = quill.root.innerHTML;
-      };
-      syncToHidden();
-
-      let seoTimer: ReturnType<typeof setTimeout>;
-      quill.on('text-change', () => {
-        syncToHidden();
-        clearTimeout(seoTimer);
-        seoTimer = setTimeout(() => {
-          (window as any).__tirendazEditorHooks?.runSeo?.();
-        }, 450);
-      });
-
-      const form = document.getElementById('articleForm');
-      form?.addEventListener('submit', syncToHidden);
-
-      // Word (.docx) & PDF (.pdf) Ordered Visual Importer
-      const docInput = document.getElementById('docImportInput') as HTMLInputElement | null;
-      const docStatus = document.getElementById('docImportStatus');
-      docInput?.addEventListener('change', async () => {
-        const file = docInput.files?.[0];
-        if (!file) return;
-        if (docStatus) docStatus.textContent = `“${file.name}” işleniyor ve fotoğraflar sırayla çıkarılıyor…`;
-
-        const fd = new FormData();
-        fd.append('file', file);
-        try {
-          const res = await fetch('/api/admin/import-doc', { method: 'POST', body: fd });
-          const data = await res.json();
-          if (!res.ok || !data.ok) {
-            if (docStatus) docStatus.textContent = data.error || 'Dosya aktarılamadı.';
-            return;
-          }
-
-          const titleInput = document.getElementById('f_title') as HTMLInputElement | null;
-          if (titleInput && !titleInput.value.trim() && data.title) {
-            titleInput.value = data.title;
-          }
-
-          quill.clipboard.dangerouslyPasteHTML(data.contentHtml || data.contentMd || '');
-          syncToHidden();
-
-          const coverInput = document.getElementById('f_cover') as HTMLInputElement | null;
-          if (coverInput && !coverInput.value.trim() && data.coverImage) {
-            coverInput.value = data.coverImage;
-            (window as any).__tirendazEditorHooks?.updatePreview?.(data.coverImage);
-          }
-
-          const imgCount = Array.isArray(data.extractedImages) ? data.extractedImages.length : 0;
-          if (docStatus) {
-            docStatus.textContent = `✓ “${file.name}” aktarıldı (${imgCount} fotoğraf orijinal sırasıyla yerleştirildi).`;
-          }
-          (window as any).__tirendazEditorHooks?.runSeo?.();
-        } catch {
-          if (docStatus) docStatus.textContent = 'Aktarım sırasında bağlantı hatası oluştu.';
-        } finally {
-          docInput.value = '';
-        }
-      });
+    import '../../../scripts/makale-editoru';
+  </script>
+  <script>
+    import { toast, upload } from '../../../scripts/makale-editoru';
+    const $ = (id: string) => document.getElementById(id) as any;
+    const changed = () => document.dispatchEvent(new Event('tz:changed'));
+    const el = (tag: string, props: any = {}, ...kids: any[]) => { const n = Object.assign(document.createElement(tag), props); n.append(...kids); return n; };
+    const pickFile = () => new Promise<File | undefined>((r) => { const i = el('input', { type: 'file', accept: 'image/jpeg,image/png,image/webp' }); i.onchange = () => r(i.files?.[0]); i.click(); });
+    async function uploadInto(set: (url: string) => void) {
+      const f = await pickFile();
+      if (!f) return;
+      toast('Fotoğraf yükleniyor…', false, 0);
+      try { set(await upload(f)); toast('Fotoğraf yüklendi.'); } catch (e) { toast((e as Error).message, true, 9000); }
     }
+
+    // Bölüm listesi seçilen dile göre
+    const cat = $('f_cat'); const lang = $('f_lang');
+    const CATS = JSON.parse(cat.dataset.cats);
+    let first = true;
+    function fillCats() {
+      const list: string[] = [...CATS[lang.value]];
+      const other: string[] = CATS[lang.value === 'tr' ? 'en' : 'tr'];
+      let want = first ? cat.dataset.value : cat.value;
+      const i = other.indexOf(want);
+      if (i >= 0) want = list[i] || list[0];
+      if (!list.includes(want)) list.push(want);
+      cat.replaceChildren(...list.map((c) => el('option', { value: c, textContent: c, selected: c === want })));
+      first = false;
+    }
+    fillCats(); lang.addEventListener('change', fillCats);
+
+    // Ortak yazarlar
+    const coBox = $('coauthors'); const coSel = $('f_coauthor');
+    let co: number[] = JSON.parse(coBox.dataset.ids);
+    function drawCo() {
+      coBox.replaceChildren(...co.map((id) => {
+        const name = [...coSel.options].find((o: any) => Number(o.value) === id)?.textContent || '?';
+        const x = el('button', { type: 'button', textContent: '×', ariaLabel: `${name} adını çıkar` });
+        x.onclick = () => { co = co.filter((c) => c !== id); drawCo(); changed(); };
+        return el('span', { className: 'ed-chip' }, name, x, el('input', { type: 'hidden', name: 'coauthor', value: id }));
+      }));
+    }
+    drawCo();
+
+    // Yeni yazar: hem yazar hem ortak yazar listesinden açılır
+    const auSel = $('f_author'); const adDlg = $('authorDialog'); const adForm = $('authorForm');
+    let lastAuthor = auSel.value; let adTarget: 'main' | 'co' = 'main'; let adAvatar = '';
+    const adError = (t: string) => { $('adErr').textContent = t; $('adErr').hidden = !t; };
+    const openAuthor = (target: 'main' | 'co') => { adTarget = target; adForm.reset(); adAvatar = ''; $('adPhoto').src = '/images/tirendaz-logo.png'; adError(''); adDlg.showModal(); $('adName').focus(); };
+    auSel.addEventListener('change', () => { if (auSel.value === 'yeni') { auSel.value = lastAuthor; openAuthor('main'); } else lastAuthor = auSel.value; });
+    $('adCancel').onclick = () => adDlg.close();
+    $('adPick').onclick = async () => { const f = await pickFile(); if (!f) return; $('adPick').textContent = 'Yükleniyor…'; try { adAvatar = await upload(f); $('adPhoto').src = adAvatar; adError(''); } catch (e) { adError((e as Error).message); } $('adPick').textContent = adAvatar ? 'Fotoğrafı değiştir' : 'Fotoğraf seç'; };
+    adForm.addEventListener('submit', async (e: Event) => {
+      e.preventDefault();
+      $('adSave').disabled = true;
+      try {
+        const r = await fetch('/api/admin/author', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...Object.fromEntries(new FormData(adForm)), avatar_url: adAvatar }) });
+        const d = await r.json();
+        if (!d.ok) { adError(d.error || 'Yazar eklenemedi.'); return; }
+        for (const s of [auSel, coSel]) if (![...s.options].some((o: any) => Number(o.value) === d.id)) s.append(el('option', { value: d.id, textContent: d.name }));
+        if (adTarget === 'main') { auSel.value = String(d.id); lastAuthor = auSel.value; } else if (!co.includes(d.id) && d.id !== Number(auSel.value)) { co.push(d.id); drawCo(); }
+        changed();
+        adDlg.close();
+        toast(d.exists ? `${d.name} zaten kayıtlıydı, o seçildi.` : `${d.name} eklendi ve seçildi.`);
+      } catch { adError('Bağlantı koptu, yazar eklenemedi.'); } finally { $('adSave').disabled = false; }
+    });
+
+    coSel.addEventListener('change', () => { if (coSel.value === 'yeni') { coSel.value = ''; openAuthor('co'); return; } const v = Number(coSel.value); coSel.value = ''; if (v && !co.includes(v) && v !== Number($('f_author').value)) { co.push(v); drawCo(); changed(); } });
+
+    // Kapak
+    const cover = $('f_cover'); const prev = $('coverPreview');
+    const showCover = () => { prev.src = cover.value.trim() || '/images/kapak-yok.svg'; };
+    const setCover = (u: string) => { cover.value = u; showCover(); changed(); };
+    cover.addEventListener('input', showCover);
+    prev.addEventListener('error', () => { if (!prev.src.endsWith('kapak-yok.svg')) prev.src = '/images/kapak-yok.svg'; });
+    $('coverPick').onclick = () => uploadInto(setCover);
+    $('coverFromBody').onclick = () => { const i = document.querySelector('#quillEditor .ql-editor img') as HTMLImageElement | null; if (i) setCover(i.getAttribute('src')!.replace('/mqdefault.jpg', '/hqdefault.jpg')); else toast('Yazıda henüz fotoğraf yok.', true); };
+
+    // Kenar notları
+    const mHidden = $('f_margins_hidden'); const mBox = $('marginBuilder');
+    let items: any[] = [];
+    const readMargins = () => { try { items = JSON.parse(mHidden.value || '[]'); } catch { items = []; } };
+    const sync = () => { mHidden.value = JSON.stringify(items); $('marginCount').textContent = items.length || ''; $('marginCount').hidden = !items.length; changed(); };
+    function drawMargins() {
+      mBox.replaceChildren(...items.map((it, idx) => {
+        const side = el('select', { ariaLabel: 'Taraf' }, el('option', { value: 'left', textContent: 'Solda' }), el('option', { value: 'right', textContent: 'Sağda' }));
+        side.value = it.side || 'right'; side.onchange = () => { it.side = side.value; sync(); };
+        const field = (key: string, ph: string, multi = false) => { const f = el(multi ? 'textarea' : 'input', { placeholder: ph, ariaLabel: ph, value: it[key] || '' }); if (multi) f.rows = 3; else f.type = 'text'; f.oninput = () => { it[key] = f.value; sync(); }; return f; };
+        const del = el('button', { type: 'button', className: 'btn btn-sm btn-danger', textContent: 'Kaldır' });
+        del.onclick = () => { items.splice(idx, 1); sync(); drawMargins(); };
+        const body = el('div', { className: 'ed-margin-body' });
+        if (it.type === 'quote') body.append(field('text', 'Alıntı', true), field('source', 'Kaynak (isteğe bağlı)'));
+        else {
+          const img = el('img', { src: it.imageUrl || '/images/kapak-yok.svg', alt: '' });
+          const pick = el('button', { type: 'button', className: 'btn btn-sm', textContent: it.imageUrl ? 'Fotoğrafı değiştir' : 'Fotoğraf seç' });
+          pick.onclick = () => uploadInto((u) => { it.imageUrl = u; sync(); drawMargins(); });
+          body.append(el('div', { className: 'ed-margin-photo' }, img, pick), field('caption', 'Fotoğraf açıklaması'));
+        }
+        return el('div', { className: 'ed-margin' }, el('div', { className: 'ed-margin-head' }, el('strong', { textContent: it.type === 'quote' ? 'Alıntı' : 'Fotoğraf' }), side, del), body);
+      }));
+    }
+    const count = () => { $('marginCount').textContent = items.length || ''; $('marginCount').hidden = !items.length; };
+    readMargins(); drawMargins(); count();
+    const nextSide = () => (items.filter((i) => i.side === 'left').length > items.filter((i) => i.side === 'right').length ? 'right' : 'left');
+    $('addQuoteRow').onclick = () => { items.push({ side: nextSide(), type: 'quote', text: '', source: '' }); sync(); drawMargins(); };
+    $('addPhotoRow').onclick = () => { items.push({ side: nextSide(), type: 'photo', imageUrl: '', caption: '' }); sync(); drawMargins(); };
+    document.addEventListener('tz:reload', () => { readMargins(); drawMargins(); count(); showCover(); });
+
+    // Yayınlamadan önce hatırlatmalar (engellemez)
+    function checks() {
+      const list: string[] = [];
+      const body = $('f_content').value as string;
+      const imgs = [...document.querySelectorAll<HTMLImageElement>('#quillEditor .ql-editor p img')];
+      const bare = imgs.filter((i) => { const n = i.closest('p')?.nextElementSibling; return !i.alt && !(n && n.textContent!.trim() && n.textContent!.trim().length < 300 && !n.querySelector('img')); }).length;
+      if (body.trim()) {
+        if (!cover.value.trim()) list.push(/!\[|youtu/.test(body) ? 'Kapak seçilmedi. Yazıdaki ilk fotoğraf kapak olacak.' : 'Kapak fotoğrafı yok.');
+        if (!$('f_tldr').value.trim()) list.push('Kısa özet boş.');
+        if (auSel.selectedOptions[0]?.textContent === 'Tirendâz') list.push('Yazar olarak “Tirendâz” seçili. Yazının bir yazarı varsa onu seçin.');
+        if (bare && !/photo-grid/.test(body)) list.push(`${bare} fotoğrafın açıklaması yok.`);
+        if (lang.value === 'en' && /[ğışİ]/.test($('f_title').value)) list.push('Dil İngilizce ama başlık Türkçe görünüyor.');
+      }
+      const live = document.querySelector<HTMLInputElement>('input[name=status][value=published]')!.checked && $('saveBtn').dataset.status === 'published';
+      $('checkBox').hidden = live || !list.length;
+      $('checkList').replaceChildren(...list.map((t) => el('li', { textContent: t })));
+    }
+
+    // Google önizlemesi ve öneriler
+    const seoToggle = $('seoToggle');
+    function google() {
+      const cut = (s: string, n: number) => (s.length > n ? s.slice(0, n - 1).trimEnd() + '…' : s);
+      $('gUrl').textContent = `tirendaz.com › ${lang.value} › makaleler`;
+      $('gTitle').textContent = cut($('f_mtitle').value || $('f_title').value || 'Başlık', 62);
+      $('gDesc').textContent = cut($('f_mdesc').value || $('f_tldr').value || 'Açıklama', 158);
+    }
+    async function runSeo() {
+      google();
+      checks();
+      if (!seoToggle.checked || !$('seoFold').open) return;
+      const r = await fetch('/api/admin/seo-analyze', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({
+        articleId: Number($('f_id').value) || undefined, lang: lang.value, title: $('f_title').value, slug: $('f_slug').value, subtitle: $('f_tldr').value,
+        tldr: $('f_tldr').value, contentMd: $('f_content').value, focusKeyword: $('f_kw').value, metaTitle: $('f_mtitle').value, metaDescription: $('f_mdesc').value }) }).catch(() => null);
+      const d = r?.ok ? await r.json() : null;
+      if (!d?.enabled) return;
+      const score = $('seoScore'); score.hidden = false; score.textContent = `${d.score} / 100`; score.className = `badge ${d.score >= 80 ? 'badge-green' : 'badge-amber'}`;
+      $('seoIssues').replaceChildren(...(d.issues || []).map((i: any) => el('div', { className: `ed-seo ${i.level}` }, el('strong', { textContent: `${i.category}: ` }), i.message)));
+      const links = d.internalLinks || [];
+      $('seoInternalLinks').replaceChildren(...(links.length ? [el('p', { className: 'fl', textContent: 'Yazıdan bağlantı verebileceğiniz yazılar' }), el('ul', {}, ...links.map((l: any) => el('li', {}, el('a', { href: `/${l.lang}/makaleler/${l.slug}`, target: '_blank', textContent: l.title }))))] : []));
+    }
+    (window as any).__tz.runSeo = runSeo;
+    $('seoFold').addEventListener('toggle', runSeo);
+    seoToggle.addEventListener('change', async () => {
+      $('seoPanel').hidden = !seoToggle.checked;
+      await fetch('/api/admin/toggle-seo', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ enabled: seoToggle.checked }) }).catch(() => null);
+      runSeo();
+    });
+    google();
+    checks();
+
+    // Çeviri
+    document.querySelectorAll<HTMLButtonElement>('.translate-now-btn').forEach((b) => b.addEventListener('click', async () => {
+      if ((window as any).__tz.isDirty()) { toast('Önce yazıyı kaydedin, sonra çevirin.', true); return; }
+      const label = b.textContent; b.disabled = true; b.textContent = 'Çevriliyor, bekleyin…';
+      try {
+        const r = await fetch('/api/admin/translate', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ articleId: Number($('f_id').value), targetLang: b.dataset.target }) });
+        const d = await r.json();
+        if (d.ok && d.editUrl) { location.href = d.editUrl; return; }
+        toast(d.error || 'Çevrilemedi.', true, 9000);
+      } catch { toast('Bağlantı koptu, çevrilemedi.', true, 9000); }
+      b.disabled = false; b.textContent = label;
+    }));
+
+    const statusNow = () => (document.querySelector('input[name=status]:checked') as HTMLInputElement)?.value;
+    const statusAtStart = $('saveBtn').dataset.status;
+    const st = () => {
+      const s = statusNow();
+      $('saveBtn').textContent = s === statusAtStart ? 'Kaydet' : s === 'published' ? 'Kaydet ve yayınla' : statusAtStart === 'published' ? 'Kaydet ve yayından kaldır' : 'Taslağı kaydet';
+    };
+    document.querySelectorAll('input[name=status]').forEach((r) => r.addEventListener('change', st)); st();
+    $('previewLink')?.addEventListener('click', () => { if ((window as any).__tz.isDirty()) toast('Önizlemede son kaydettiğiniz hal görünür. Yeni değişiklikler için önce kaydedin.', false, 8000); });
+    // Word'de "Yazan: …" satırı varsa yazar kendiliğinden seçilir, kayıtlı değilse ekleme penceresi açılır
+    document.addEventListener('tz:author', ((e: CustomEvent) => {
+      const { id, name } = e.detail;
+      if (id) { auSel.value = String(id); lastAuthor = auSel.value; changed(); } else { openAuthor('main'); $('adName').value = name; }
+    }) as EventListener);
+
+    document.dispatchEvent(new Event('tz:ui-ready'));
   </script>
 </AdminLayout>

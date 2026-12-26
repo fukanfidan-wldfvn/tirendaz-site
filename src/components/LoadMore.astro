@@ -1,0 +1,39 @@
+---
+// Uzun listeler: ilk `step` kart görünür, düğmeye basınca sıradakiler açılır.
+// JavaScript kapalıysa bütün kartlar görünür kalır (arama motorları da hepsini okur).
+interface Props { target: string; lang: string; step?: number }
+const { target, lang, step = 24 } = Astro.props;
+const tr = lang === 'tr';
+---
+<div class="load-more" data-target={target} data-step={step} data-left={tr ? '{n} içerik daha var' : '{n} more items'} hidden>
+  <button type="button" class="btn-primary">{tr ? 'Daha fazla göster' : 'Show more'}</button>
+  <span aria-live="polite"></span>
+</div>
+<script is:inline>
+  (function () {
+    var box = document.currentScript.previousElementSibling;
+    var list = document.getElementById(box.getAttribute('data-target')); if (!list) return;
+    var cards = [].slice.call(list.querySelectorAll('article')), step = +box.getAttribute('data-step');
+    var key = 'tz_more_' + location.pathname + location.search, shown = step;
+    try { shown = Math.max(step, +sessionStorage.getItem(key) || 0); } catch (e) {} // geri dönünce aynı yerde kalsın
+    function draw() {
+      cards.forEach(function (c, i) { c.classList.toggle('lm-hide', i >= shown); });
+      list.querySelectorAll('section').forEach(function (s) { s.hidden = !s.querySelector('article:not(.lm-hide)'); });
+      var left = cards.length - shown;
+      box.hidden = left <= 0;
+      box.querySelector('span').textContent = left > 0 ? box.getAttribute('data-left').replace('{n}', left) : '';
+    }
+    box.querySelector('button').addEventListener('click', function () {
+      var first = cards[shown]; shown += step;
+      try { sessionStorage.setItem(key, shown); } catch (e) {}
+      draw();
+      var a = first && first.querySelector('a'); if (a) a.focus({ preventScroll: true });
+    });
+    draw();
+  })();
+</script>
+<style is:global>
+  .lm-hide { display: none !important; }
+  .load-more { display: flex; flex-direction: column; align-items: center; gap: 8px; margin: 26px 0 6px; font: 13.5px var(--font-ui); color: var(--ink-muted); }
+  .load-more[hidden] { display: none; }
+</style>

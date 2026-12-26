@@ -1,0 +1,327 @@
+---
+import BaseLayout from '../../layouts/BaseLayout.astro';
+import { isValidLang, t, type Lang } from '../../i18n/translations';
+
+const langParam = Astro.params.lang;
+if (!isValidLang(langParam)) return Astro.redirect('/tr/iletisim', 302);
+const lang: Lang = langParam;
+const tr = lang === 'tr';
+
+const EMAIL = 'kemankesim@yahoo.com';
+
+const IG_HANDLE = 'tirendaz.official';
+const IG_DM = `https://ig.me/m/${IG_HANDLE}`; // doğrudan mesaj penceresini açar
+
+const PLACE = { lat: 41.0143, lon: 29.0302 };
+const MAP_LINK = `https://www.openstreetmap.org/?mlat=${PLACE.lat}&mlon=${PLACE.lon}#map=17/${PLACE.lat}/${PLACE.lon}`;
+// Telefonda gömülü harita yerine hazır harita kareleri: daha hızlı açılır, sayfayı kaydırırken parmağı yakalamaz
+const TILE = (() => {
+  const z = 17, n = 2 ** z, rad = (PLACE.lat * Math.PI) / 180;
+  const x = ((PLACE.lon + 180) / 360) * n;
+  const y = ((1 - Math.log(Math.tan(rad) + 1 / Math.cos(rad)) / Math.PI) / 2) * n;
+  const size = 170;
+  const list = [];
+  for (let dy = -1; dy <= 1; dy++) for (let dx = -2; dx <= 2; dx++) {
+    const tx = Math.floor(x) + dx, ty = Math.floor(y) + dy;
+    list.push({ src: `https://tile.openstreetmap.org/${z}/${tx}/${ty}.png`, left: Math.round((tx - x) * size), top: Math.round((ty - y) * size) });
+  }
+  return { size, list };
+})();
+const MAP_EMBED = `https://www.openstreetmap.org/export/embed.html?bbox=${PLACE.lon - 0.009}%2C${PLACE.lat - 0.0036}%2C${PLACE.lon + 0.009}%2C${PLACE.lat + 0.0036}&layer=mapnik&marker=${PLACE.lat}%2C${PLACE.lon}`;
+
+const T = {
+  title: tr ? 'İletişim' : 'Contact',
+  intro: tr
+    ? 'Geleneksel Türk okçuluğu, eğitimlerimiz, yayınlarımız ya da iş birlikleri hakkında bize yazabilirsiniz. Sosyal medya hesaplarımızdan da güncel etkinliklerimizi takip edebilirsiniz.'
+    : 'Write to us about traditional Turkish archery, our training, our publications or possible collaborations. You can also follow our latest activities on social media.',
+  address: tr ? 'Adres' : 'Address',
+  addressText: tr ? 'Burhan Felek Spor Kompleksi, Üsküdar, İstanbul, Türkiye' : 'Burhan Felek Sports Complex, Üsküdar, Istanbul, Türkiye',
+  email: tr ? 'E-posta' : 'Email',
+  emailCta: tr ? 'E-posta gönder' : 'Send an email',
+  ig: 'Instagram',
+  igText: tr ? 'Bize Instagram’dan da yazabilirsiniz' : 'You can also message us on Instagram',
+  igDesc: tr
+    ? 'Antrenmanlar, etkinlikler ya da okçuluğa nasıl başlanacağı hakkında sorularınızı mesajla iletebilirsiniz.'
+    : 'Send us your questions about training, events or how to take up archery.',
+  igCta: tr ? 'Mesaj gönder' : 'Send a message',
+  social: tr ? 'Bizi Takip Edin' : 'Follow Us',
+  socialIntro: tr
+    ? 'Antrenmanlarımızdan, etkinliklerimizden ve yeni yazılarımızdan haberdar olmak için:'
+    : 'To keep up with our training, events and new articles:',
+  recommended: tr ? 'Önerilen Topluluk' : 'Recommended Community',
+  mapTitle: tr ? 'Burhan Felek Spor Kompleksi, Üsküdar haritası' : 'Map of Burhan Felek Sports Complex, Üsküdar',
+  mapOpen: tr ? 'Haritayı büyüt' : 'Open larger map',
+};
+
+const LINKS = [
+  {
+    icon: 'camera',
+    name: 'Instagram',
+    handle: '@tirendaz.official',
+    desc: tr ? 'Fotoğraflar ve kısa videolar' : 'Photos and short videos',
+    href: 'https://www.instagram.com/tirendaz.official/',
+  },
+  {
+    icon: 'page',
+    name: tr ? 'Facebook Sayfası' : 'Facebook Page',
+    handle: 'Tirendâz Okçuluk',
+    desc: tr ? 'Duyurular ve haberler' : 'Announcements and news',
+    href: 'https://www.facebook.com/tirendazokculuk',
+  },
+  {
+    icon: 'group',
+    name: tr ? 'Facebook Grubu' : 'Facebook Group',
+    handle: 'Tirendâz',
+    desc: tr ? 'Okçuluk meraklılarıyla sohbet' : 'Discussion with archery enthusiasts',
+    href: 'https://www.facebook.com/groups/112843772748923',
+  },
+  {
+    icon: 'play',
+    name: 'YouTube',
+    handle: '@abdulkabza',
+    desc: tr ? 'Eğitim videoları ve Okçuluk Diyalogları' : 'Training videos and Archery Dialogues',
+    href: 'https://www.youtube.com/@abdulkabza',
+  },
+];
+
+const RECOMMENDED = {
+  icon: 'globe',
+  name: 'Asian Archery',
+  handle: tr ? 'Facebook Grubu' : 'Facebook Group',
+  desc: tr
+    ? 'Asya okçuluk gelenekleri üzerine uluslararası tartışma grubu'
+    : 'International discussion group on Asian archery traditions',
+  href: 'https://www.facebook.com/groups/asianarchery',
+};
+
+const ICONS: Record<string, string> = {
+  pin: '<path d="M12 22s7-6.2 7-12a7 7 0 1 0-14 0c0 5.8 7 12 7 12Z"/><circle cx="12" cy="10" r="2.6"/>',
+  mail: '<rect x="2.5" y="4.5" width="19" height="15" rx="2"/><path d="m3 7 9 6 9-6"/>',
+  camera: '<rect x="3" y="3" width="18" height="18" rx="5"/><circle cx="12" cy="12" r="4"/><circle cx="17.3" cy="6.7" r="1" fill="currentColor" stroke="none"/>',
+  page: '<rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 8h8M8 12h8M8 16h5"/>',
+  group: '<circle cx="9" cy="8" r="3.2"/><circle cx="17" cy="9.5" r="2.4"/><path d="M3 20c0-3.3 2.7-5.5 6-5.5s6 2.2 6 5.5"/><path d="M15.5 15c2.8-.4 5.5 1.3 5.5 4.5"/>',
+  play: '<rect x="2.5" y="5" width="19" height="14" rx="4"/><path d="m10 9 5 3-5 3Z" fill="currentColor"/>',
+  globe: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.6 2.6 3.9 5.6 3.9 9s-1.3 6.4-3.9 9c-2.6-2.6-3.9-5.6-3.9-9S9.4 5.6 12 3Z"/>',
+  chat: '<path d="M21 11.5a8.4 8.4 0 0 1-8.5 8.3 9 9 0 0 1-3.6-.8L3.5 20.5l1.6-4.6a8 8 0 0 1-1.1-4.1A8.4 8.4 0 0 1 12.5 3.500 8.400 8.400 0 0 1 21 11.500Z"/><path d="M9 10.500h7M9 13.700h4.500"/>',
+  arrow: '<path d="M7 17 17 7M9 7h8v8"/>',
+};
+const icon = (name: string, size = 22) =>
+  `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name]}</svg>`;
+---
+
+<BaseLayout
+  lang={lang}
+  title={`${T.title} — Tirendâz`}
+  description={T.intro}
+  canonicalPath={`/${lang}/iletisim`}
+  alternateLinks={{ tr: '/tr/iletisim', en: '/en/iletisim' }}
+  activeNav="contact"
+>
+  <style>
+    .contact-page { max-width: 1080px; margin: 0 auto; padding: 28px 24px 36px; }
+    .contact-hero {
+      position: relative; overflow: hidden;
+      border-radius: 18px; padding: 24px 32px;
+      background: linear-gradient(135deg, #7E2226 0%, #4A181D 60%, #2A0F14 100%);
+      color: #f3f1ea;
+    }
+    .contact-hero { display: flex; align-items: center; justify-content: space-between; gap: 32px; }
+    .hero-text { position: relative; z-index: 1; }
+    .hero-logo {
+      position: relative; z-index: 1; flex: none;
+      width: 140px; height: 140px; border-radius: 50%;
+      display: flex; align-items: center; justify-content: center;
+      background: rgba(0, 0, 0, .32); border: 2px solid rgba(201, 162, 39, .55);
+      box-shadow: 0 0 0 8px rgba(201, 162, 39, .12);
+    }
+    .hero-logo img { width: 78%; height: 78%; object-fit: contain; }
+    .contact-hero::after {
+      content: ''; position: absolute; right: -60px; top: -60px; width: 260px; height: 260px;
+      border: 2px solid rgba(201, 162, 39, .35); border-radius: 50%;
+    }
+    .contact-hero::before {
+      content: ''; position: absolute; right: 20px; top: 20px; width: 140px; height: 140px;
+      border: 2px solid rgba(201, 162, 39, .22); border-radius: 50%;
+    }
+    .contact-hero .eyebrow {
+      display: inline-flex; align-items: center; gap: 10px;
+      font-family: var(--font-serif); font-size: 18px; font-weight: 700; letter-spacing: .02em; color: #e6c14a;
+    }
+    .contact-hero .eyebrow::after { content: ''; width: 46px; height: 2px; background: linear-gradient(90deg, #e6c14a, transparent); }
+    .contact-hero h1 { font-family: var(--font-serif); font-size: clamp(25px, 2.4vw, 31px); margin: 6px 0 12px; color: #fff; }
+    .contact-hero p { max-width: 640px; font-size: 16px; line-height: 1.5; margin: 0; color: #e4e1d6; }
+
+    .contact-main { display: grid; grid-template-columns: 1.35fr 1fr; gap: 18px; margin-top: 22px; align-items: stretch; }
+    .contact-side { display: flex; flex-direction: column; gap: 18px; min-width: 0; }
+    .ig-card { flex: 1; align-items: center; }
+    .ig-card .ig-desc { margin: 6px 0 0; font-size: 15px; line-height: 1.5; color: var(--ink-muted); }
+    .ig-foot { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 14px; }
+    .ig-foot .ig-handle { margin-top: 12px; font: 600 14px var(--font-ui); color: var(--accent-2); text-decoration: none; }
+    .ig-foot .ig-handle:hover { text-decoration: underline; }
+    .info-card.address-card { flex-direction: column; align-items: stretch; }
+    .info-row { display: flex; gap: 16px; align-items: flex-start; }
+    .map-box { width: 100%; position: relative; border-radius: 10px; overflow: hidden; border: 1px solid var(--border); flex: 1 0 230px; min-height: 230px; background: #e8e6df; }
+    .map-box iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; display: block; filter: grayscale(.25) saturate(1.1) contrast(.95) brightness(1.05); }
+    .map-tiles { display: none; }
+    .map-link {
+      position: absolute; left: 10px; top: 10px; padding: 6px 10px; border-radius: 7px;
+      background: rgba(255,255,255,.92); color: var(--accent); font-family: var(--font-ui); font-size: 12.5px; font-weight: 600; text-decoration: none;
+      box-shadow: 0 2px 8px rgba(0,0,0,.15);
+    }
+    .info-card {
+      display: flex; gap: 16px; align-items: flex-start;
+      background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: 16px 18px;
+    }
+    .info-icon {
+      flex: none; width: 48px; height: 48px; border-radius: 12px;
+      display: flex; align-items: center; justify-content: center;
+      background: var(--accent); color: #fff;
+    }
+    .info-card h2 { font-family: var(--font-ui); font-size: 13px; letter-spacing: .06em; text-transform: uppercase; color: var(--ink-muted); margin: 2px 0 6px; }
+    .info-card .value { font-family: var(--font-serif); font-size: 18.5px; color: var(--ink); line-height: 1.3; word-break: break-word; }
+    .info-card .value a { color: var(--ink); text-decoration: none; }
+    .info-card .value a:hover { color: var(--accent); }
+    .mail-btn {
+      display: inline-flex; align-items: center; gap: 8px; margin-top: 12px;
+      font-family: var(--font-ui); font-weight: 600; font-size: 14px;
+      padding: 9px 16px; border-radius: 9px; background: var(--accent); color: #fff; text-decoration: none;
+    }
+    .mail-btn:hover { filter: brightness(1.1); }
+
+    .social-title { font-family: var(--font-serif); font-size: 23px; margin: 26px 0 4px; }
+    .social-intro { font-family: var(--font-ui); color: var(--ink-muted); font-size: 15px; margin: 0 0 18px; }
+    .social-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 16px; }
+    .social-card {
+      position: relative; display: flex; flex-direction: column; gap: 10px;
+      padding: 14px 16px; border-radius: 14px; text-decoration: none; color: var(--ink);
+      background: var(--surface); border: 1px solid var(--border);
+      transition: transform .18s ease, box-shadow .18s ease, border-color .18s ease;
+    }
+    .social-card:hover { transform: translateY(-3px); box-shadow: 0 12px 28px rgba(0,0,0,.09); border-color: var(--accent-2); }
+    .social-card .s-icon {
+      width: 44px; height: 44px; border-radius: 50%; display: flex; align-items: center; justify-content: center;
+      border: 1.5px solid var(--accent); color: var(--accent);
+    }
+    .social-card .s-go { position: absolute; top: 18px; right: 18px; color: var(--ink-muted); transition: color .18s, transform .18s; }
+    .social-card:hover .s-go { color: var(--accent); transform: translate(2px, -2px); }
+    .social-card .s-name { font-family: var(--font-serif); font-size: 17.5px; font-weight: 600; }
+    .social-card .s-handle { font-family: var(--font-ui); font-size: 13.5px; color: var(--accent-2); font-weight: 600; margin-top: -6px; }
+    .social-card .s-desc { font-size: 15px; color: var(--ink-muted); line-height: 1.5; }
+
+    .recommended {
+      display: flex; align-items: center; gap: 18px; margin-top: 22px; padding: 18px 22px;
+      border-radius: 14px; text-decoration: none; color: var(--ink);
+      border: 1px dashed var(--accent-2); background: color-mix(in srgb, var(--accent-2) 7%, transparent);
+    }
+    .recommended:hover { background: color-mix(in srgb, var(--accent-2) 13%, transparent); }
+    .recommended .s-icon { flex: none; width: 44px; height: 44px; border-radius: 50%; display: flex; align-items: center; justify-content: center; background: var(--accent-2); color: #fff; }
+    .recommended .r-label { font-family: var(--font-ui); font-size: 12px; letter-spacing: .08em; text-transform: uppercase; color: var(--accent-2); font-weight: 700; }
+    .recommended .r-name { font-family: var(--font-serif); font-size: 20px; font-weight: 600; }
+    .recommended .r-desc { font-size: 15px; color: var(--ink-muted); }
+    .recommended .s-go { margin-left: auto; color: var(--accent-2); }
+
+    @media (max-width: 760px) {
+      .contact-main { grid-template-columns: 1fr; }
+      .contact-hero { padding: 32px 24px; flex-direction: column-reverse; align-items: flex-start; }
+      .hero-logo { width: 120px; height: 120px; }
+      .map-box { flex-basis: 190px; min-height: 190px; }
+      .map-box iframe { display: none; }
+      .map-tiles { display: block; position: absolute; inset: 0; overflow: hidden; }
+      .map-tiles img { position: absolute; width: 170.5px; height: 170.5px; max-width: none; display: block; filter: grayscale(.25) brightness(1.04); }
+      .map-pin { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); width: 40px; height: 40px; display: grid; place-items: center; border-radius: 50%; border: 3px solid #fff; background: var(--accent); color: #fff; box-shadow: 0 3px 10px rgba(0,0,0,.3); }
+      .map-tiles small { position: absolute; right: 0; bottom: 0; padding: 2px 6px; background: rgba(255,255,255,.8); color: #333; font: 11px var(--font-ui); }
+      .info-card { padding: 14px; gap: 12px; }
+      .info-row { gap: 12px; }
+      .info-icon { width: 40px; height: 40px; }
+      .info-card .value { font-size: 17px; }
+      .contact-main, .contact-side { gap: 12px; }
+      .social-title { font-size: 21px; }
+      .social-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+      .social-card { padding: 12px; gap: 7px; }
+      .social-card .s-icon { width: 36px; height: 36px; }
+      .social-card .s-name { font-size: 16px; }
+      .social-card .s-desc { display: none; }
+      .recommended { padding: 14px; gap: 12px; }
+    }
+  </style>
+
+  <main class="contact-page">
+    <section class="contact-hero">
+      <div class="hero-text">
+        <div class="eyebrow">Tirendâz</div>
+        <h1>{T.title}</h1>
+        <p>{T.intro}</p>
+      </div>
+      <div class="hero-logo">
+        <img src="/images/tirendaz-logo.png" alt="Tirendâz Geleneksel Türk Okçuluğu" />
+      </div>
+    </section>
+
+    <section class="contact-main">
+      <div class="info-card address-card">
+        <div class="info-row">
+          <div class="info-icon" set:html={icon('pin', 24)} />
+          <div>
+            <h2>{T.address}</h2>
+            <div class="value">{T.addressText}</div>
+          </div>
+        </div>
+        <div class="map-box">
+          <iframe title={T.mapTitle} src={MAP_EMBED} referrerpolicy="no-referrer" loading="lazy"></iframe>
+          <a class="map-tiles" href={MAP_LINK} target="_blank" rel="noopener" aria-label={T.mapTitle}>
+            {TILE.list.map((m) => <img src={m.src} alt="" width={TILE.size} height={TILE.size} loading="lazy" style={`left:calc(50% + ${m.left}px); top:calc(50% + ${m.top}px);`} />)}
+            <span class="map-pin" set:html={icon('pin', 24)} />
+            <small>© OpenStreetMap</small>
+          </a>
+          <a class="map-link" href={MAP_LINK} target="_blank" rel="noopener">{T.mapOpen} ↗</a>
+        </div>
+      </div>
+      <div class="contact-side">
+        <div class="info-card">
+          <div class="info-icon" set:html={icon('mail', 24)} />
+          <div>
+            <h2>{T.email}</h2>
+            <div class="value"><a href={`mailto:${EMAIL}`}>{EMAIL}</a></div>
+            <a class="mail-btn" href={`mailto:${EMAIL}`}><Fragment set:html={icon('mail', 16)} /> {T.emailCta}</a>
+          </div>
+        </div>
+        <div class="info-card ig-card">
+          <div class="info-icon" set:html={icon('camera', 24)} />
+          <div>
+            <h2>{T.ig}</h2>
+            <div class="value">{T.igText}</div>
+            <p class="ig-desc">{T.igDesc}</p>
+            <div class="ig-foot">
+              <a class="mail-btn" href={IG_DM} target="_blank" rel="noopener"><Fragment set:html={icon('chat', 16)} /> {T.igCta}</a>
+              <a class="ig-handle" href={`https://www.instagram.com/${IG_HANDLE}/`} target="_blank" rel="noopener">@{IG_HANDLE}</a>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <h2 class="social-title">{T.social}</h2>
+    <p class="social-intro">{T.socialIntro}</p>
+    <section class="social-grid">
+      {LINKS.map((l) => (
+        <a class="social-card" href={l.href} target="_blank" rel="noopener">
+          <span class="s-go" set:html={icon('arrow', 18)} />
+          <span class="s-icon" set:html={icon(l.icon)} />
+          <span class="s-name">{l.name}</span>
+          <span class="s-handle">{l.handle}</span>
+          <span class="s-desc">{l.desc}</span>
+        </a>
+      ))}
+    </section>
+
+    <a class="recommended" href={RECOMMENDED.href} target="_blank" rel="noopener">
+      <span class="s-icon" set:html={icon(RECOMMENDED.icon)} />
+      <span>
+        <span class="r-label">{T.recommended}</span><br />
+        <span class="r-name">{RECOMMENDED.name}</span> <span class="r-desc">· {RECOMMENDED.handle}</span><br />
+        <span class="r-desc">{RECOMMENDED.desc}</span>
+      </span>
+      <span class="s-go" set:html={icon('arrow', 20)} />
+    </a>
+  </main>
+</BaseLayout>

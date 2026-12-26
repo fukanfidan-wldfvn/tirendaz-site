@@ -1,0 +1,38 @@
+---
+import BaseLayout from '../layouts/BaseLayout.astro';
+import type { Lang } from '../i18n/translations';
+
+// Bulunamayan her adreste bu sayfa gösterilir. /en ile başlayan adreslerde İngilizce yazılır.
+const lang: Lang = /^\/en(\/|$)/.test(Astro.url.pathname) ? 'en' : 'tr';
+const tr = lang === 'tr';
+Astro.response.status = 404;
+const links = tr
+  ? [['/tr/arama', 'Makaleler'], ['/tr/turk-okculugu', 'Geleneksel Türk Okçuluğu'], ['/tr/videolar', 'Videolar'], ['/tr/iletisim', 'İletişim']]
+  : [['/en/arama', 'Articles'], ['/en/turk-okculugu', 'Traditional Turkish Archery'], ['/en/videolar', 'Videos'], ['/en/iletisim', 'Contact']];
+---
+<BaseLayout lang={lang} title={tr ? 'Sayfa bulunamadı | Tirendâz' : 'Page not found | Tirendâz'} canonicalPath={`/${lang}/`} activeNav="">
+  <style>
+    .nf { max-width: 640px; margin: 0 auto; padding: 72px 24px 96px; text-align: center; }
+    .nf-code { font-family: var(--font-ui); font-size: 14px; font-weight: 700; color: var(--accent-2); }
+    .nf h1 { font-family: var(--font-serif); font-size: 38px; line-height: 1.2; margin: 8px 0 12px; }
+    .nf p { color: var(--ink-muted); font-size: 17px; line-height: 1.6; margin: 0 0 24px; }
+    .nf form { display: flex; gap: 8px; margin-bottom: 28px; }
+    .nf input { flex: 1; min-width: 0; padding: 12px 14px; font: inherit; font-size: 16px; color: var(--ink); background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius); }
+    .nf button { padding: 12px 20px; font: 600 15px var(--font-ui); color: #fff; background: #7E2226; border: 0; border-radius: var(--radius); cursor: pointer; }
+    .nf-links { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px 22px; font-family: var(--font-ui); font-size: 15px; }
+    .nf-links a { color: var(--accent); font-weight: 600; }
+  </style>
+  <section class="nf">
+    <div class="nf-code">404</div>
+    <h1>{tr ? 'Bu ok hedefi bulamadı' : 'This arrow missed the target'}</h1>
+    <p>{tr ? 'Aradığınız sayfa taşınmış ya da kaldırılmış olabilir. Aşağıdan arayabilir veya ana sayfaya dönebilirsiniz.' : 'The page may have been moved or removed. Search below or return to the home page.'}</p>
+    <form action={`/${lang}/arama`} method="get" role="search">
+      <input type="search" name="q" aria-label={tr ? 'Sitede ara' : 'Search the site'} placeholder={tr ? 'Örneğin: zihgir, puta, menzil' : 'For example: thumb ring, puta, flight'} required />
+      <button type="submit">{tr ? 'Ara' : 'Search'}</button>
+    </form>
+    <div class="nf-links">
+      <a href={`/${lang}/`}>{tr ? 'Ana Sayfa' : 'Home'}</a>
+      {links.map(([href, label]) => <a href={href}>{label}</a>)}
+    </div>
+  </section>
+</BaseLayout>

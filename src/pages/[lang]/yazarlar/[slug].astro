@@ -1,7 +1,8 @@
 ---
 import BaseLayout from '../../../layouts/BaseLayout.astro';
+import { notStub } from '../../../lib/archive-pages';
 import { getDb } from '../../../db/database';
-import { isValidLang, t, type Lang } from '../../../i18n/translations';
+import { formatDate, isValidLang, t, type Lang } from '../../../i18n/translations';
 
 const langParam = Astro.params.lang;
 const slug = Astro.params.slug;
@@ -15,7 +16,7 @@ const db = getDb();
 const author = db.prepare(`SELECT * FROM authors WHERE slug = ? LIMIT 1`).get(slug) as any;
 
 if (!author) {
-  return new Response('Yazar bulunamadı', { status: 404 });
+  return new Response(null, { status: 404 }) /* 404.astro gösterilir */;
 }
 
 const bio = author[`bio_${lang}`] || author.bio_tr || author.bio_en || '';
@@ -23,9 +24,18 @@ const bio = author[`bio_${lang}`] || author.bio_tr || author.bio_en || '';
 const articles = db.prepare(`
   SELECT id, slug, title, subtitle, cover_image, category, published_at, reading_time_min
   FROM articles
-  WHERE author_id = ? AND lang = ? AND status = 'published'
+  WHERE (author_id = ? OR (',' || COALESCE(coauthor_ids, '') || ',') LIKE '%,' || ? || ',%')
+    AND lang = ? AND status = 'published' AND ${notStub()}
   ORDER BY published_at DESC
-`).all(author.id, lang) as Array<any>;
+`).all(author.id, String(author.id), lang) as Array<any>;
+// Sayı, yazarın kaleme aldığı makaleleri gösterir; haber, video ve albümler ayrı başlıkta durur
+const NOT_ARTICLE = new Set(['Haberler', 'News', 'Videolar', 'Videos', 'Fotoğraf Albümleri', 'Galleries', 'Hakkımızda', 'About', 'İletişim', 'Contact', 'Bağlantılar', 'Links', 'Kitaplar', 'Books']);
+const written = articles.filter((a) => !NOT_ARTICLE.has(a.category));
+const others = articles.filter((a) => NOT_ARTICLE.has(a.category));
+const sections = [
+  { title: `${t(lang, 'authorArticles')} (${written.length})`, items: written },
+  { title: lang === 'tr' ? 'Haber ve Videoları' : 'News and Videos', items: others },
+].filter((x) => x.items.length);
 const siteUrl = (process.env.SITE_URL || 'https://www.tirendaz.com').replace(/\/$/, '');
 const authorJsonLd = {
   '@context': 'https://schema.org',
@@ -74,7 +84,7 @@ const authorJsonLd = {
     }
     .author-header h1 {
       font-family: var(--font-serif);
-      font-size: 36px;
+      font-size: 29px;
       margin: 0 0 6px;
     }
     .author-affil {
@@ -85,6 +95,7 @@ const authorJsonLd = {
       margin-bottom: 12px;
     }
     .author-bio {
+      white-space: pre-line;
       font-size: 17.5px;
       line-height: 1.7;
       color: var(--ink-muted);
@@ -119,7 +130,7 @@ const authorJsonLd = {
     <section class="author-header">
       <img
         class="author-avatar"
-        src={author.avatar_url || 'https://www.tirendaz.com/img/tirendaz_logo.png'}
+        src={author.avatar_url || '/images/tirendaz-logo.png'}
         alt={author.name}
       />
       <div>
@@ -134,12 +145,11 @@ const authorJsonLd = {
       </div>
     </section>
 
+    {sections.map((section) => (
     <section style="margin-top:36px;">
-      <h2 style="font-family:var(--font-serif); font-size:28px; margin:0 0 20px;">
-        {t(lang, 'authorArticles')} ({articles.length})
-      </h2>
+      <h2 style="font-family:var(--font-serif); font-size:28px; margin:0 0 20px;">{section.title}</h2>
       <div class="articles-list">
-        {articles.map((art) => (
+        {section.items.map((art) => (
           <article class="card">
             {art.cover_image && <img src={art.cover_image} alt={art.title} loading="lazy" />}
             <div class="card-body">
@@ -147,12 +157,13 @@ const authorJsonLd = {
               <h3><a href={`/${lang}/makaleler/${art.slug}`}>{art.title}</a></h3>
               <p>{art.subtitle}</p>
               <div style="margin-top:auto; padding-top:10px; font-family:var(--font-ui); font-size:12px; color:var(--ink-muted);">
-                {art.published_at} · {art.reading_time_min} {t(lang, 'minRead')}
+                {formatDate(art.published_at, lang)} · {art.reading_time_min} {t(lang, 'minRead')}
               </div>
             </div>
           </article>
         ))}
       </div>
     </section>
+    ))}
   </main>
 </BaseLayout>

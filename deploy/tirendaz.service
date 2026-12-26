@@ -1,0 +1,28 @@
+# /etc/systemd/system/tirendaz.service
+[Unit]
+Description=Tirendaz web sitesi (Astro + Node)
+After=network.target
+
+[Service]
+Type=simple
+User=tirendaz
+Group=tirendaz
+WorkingDirectory=/srv/tirendaz
+EnvironmentFile=/srv/tirendaz/.env
+Environment=NODE_ENV=production
+Environment=HOST=127.0.0.1
+Environment=PORT=4321
+ExecStart=/usr/bin/node ./dist/server/entry.mjs
+Restart=always
+RestartSec=3
+
+# Sertleştirme: uygulama yalnızca kendi klasörüne yazabilsin
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/srv/tirendaz/data /srv/tirendaz/public/uploads
+MemoryMax=700M
+
+[Install]
+WantedBy=multi-user.target

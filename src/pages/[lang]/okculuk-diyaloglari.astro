@@ -1,0 +1,103 @@
+---
+import BaseLayout from '../../layouts/BaseLayout.astro';
+import { getDb } from '../../db/database';
+import { formatDate, isValidLang, t, type Lang } from '../../i18n/translations';
+
+const langParam = Astro.params.lang;
+if (!isValidLang(langParam)) return Astro.redirect('/tr/okculuk-diyaloglari', 302);
+const lang: Lang = langParam;
+
+const db = getDb();
+// Videolar Türkçedir; İngilizce sayfada başlık ve açıklamaların İngilizcesi gösterilir.
+const rows = db.prepare(`
+  SELECT t.slug, t.title, t.subtitle, t.cover_image, t.published_at, t.content_md, e.slug AS en_slug, e.title AS en_title, e.subtitle AS en_subtitle
+  FROM articles t LEFT JOIN articles e ON e.group_id = t.group_id AND e.lang = ? AND e.lang != 'tr' AND e.status = 'published'
+  WHERE t.lang = 'tr' AND t.status = 'published' AND t.title LIKE '%Okçuluk Diyalogları-%'
+`).all(lang) as Array<any>;
+
+const episodes = rows
+  .map((r) => {
+    const n = Number((String(r.title).match(/Diyalogları-(\d+)/) || [])[1] || 0);
+    const yt = (String(r.content_md).match(/embed\/([A-Za-z0-9_-]{11})/) || [])[1] || '';
+    const subtitle = String(r.subtitle || '').replace(/^Videoyu İzle\s*/, '');
+    const shortTitle = String(r.title).replace(/\s*[—-]\s*Okçuluk Diyalogları-\d+\s*$/, '').replace(/^Okçuluk Diyalogları-\d+\s*[—-]\s*/, '');
+    // Çevrilmiş başlıktan seri adı ayıklanır: "What Is It? — Archery Dialogues-1"
+    const enTitle = String(r.en_title || '').replace(/\s*[—–-]\s*[^—–?!]*(?:Dialog|Conversation|Talk)[^—–]*$/i, '').trim();
+    return { ...r, n, yt, subtitle: r.en_slug ? r.en_subtitle || '' : subtitle, shortTitle: enTitle || shortTitle, href: r.en_slug ? `/${lang}/makaleler/${r.en_slug}` : `/tr/makaleler/${r.slug}` };
+  })
+  .sort((a, b) => a.n - b.n || String(a.published_at).localeCompare(String(b.published_at)));
+
+const intro: Record<Lang, string> = {
+  tr: 'Dr. Murat Özveri’nin YouTube kanalında (abdulkabza) yayımlanan, antrenman sonrası sohbet havasında soru-cevap şeklinde ilerleyen okçuluk video serisi.',
+  en: 'A video series on archery from Dr. Murat Özveri’s YouTube channel (abdulkabza), in the relaxed question-and-answer style of after-practice talks. The videos are in Turkish.',
+  hu: 'Íjászati videósorozat Dr. Murat Özveri YouTube-csatornájáról (abdulkabza), edzés utáni beszélgetések kérdés-felelet stílusában (törökül).',
+  pl: 'Seria filmów o łucznictwie z kanału YouTube dr. Murata Özveriego (abdulkabza), w swobodnym stylu rozmów po treningu (po turecku).',
+};
+const partLabel: Record<Lang, string> = { tr: 'Bölüm', en: 'Part', hu: 'Rész', pl: 'Część' };
+const ytLabel: Record<Lang, string> = { tr: 'YouTube’da izle', en: 'Watch on YouTube', hu: 'Megnézem a YouTube-on', pl: 'Obejrzyj na YouTube' };
+---
+
+<BaseLayout
+  lang={lang}
+  title={`${t(lang, 'navDialogues')} — Tirendâz`}
+  canonicalPath={`/${lang}/okculuk-diyaloglari`}
+  alternateLinks={{ tr: '/tr/okculuk-diyaloglari', en: '/en/okculuk-diyaloglari', hu: '/hu/okculuk-diyaloglari', pl: '/pl/okculuk-diyaloglari' }}
+  activeNav="dialogues"
+>
+  <style>
+    .dlg-list { display: flex; flex-direction: column; gap: 14px; }
+    .dlg {
+      display: grid; grid-template-columns: 240px 1fr; gap: 20px; align-items: start;
+      background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 18px;
+    }
+    .dlg-thumb { position: relative; display: block; border-radius: 8px; overflow: hidden; }
+    .dlg-thumb img { width: 100%; aspect-ratio: 16 / 9; object-fit: cover; display: block; }
+    .dlg-thumb::after {
+      content: '▶'; position: absolute; inset: 0; margin: auto; width: 58px; height: 40px; border-radius: 10px;
+      background: rgba(200, 0, 0, .88); color: #fff; font-size: 20px; display: flex; align-items: center; justify-content: center;
+    }
+    .dlg-num { font-family: var(--font-ui); font-size: 13px; font-weight: 700; color: var(--accent-2); letter-spacing: .04em; text-transform: uppercase; }
+    .dlg h2 { font-family: var(--font-serif); font-size: 19px; line-height: 1.27; margin: 2px 0 5px; }
+    .dlg h2 a { color: var(--ink); text-decoration: none; }
+    .dlg p { font-size: 15.5px; line-height: 1.6; color: var(--ink-muted); margin: 0 0 10px; }
+    .dlg-meta { font-family: var(--font-ui); font-size: 13px; color: var(--ink-muted); }
+    .dlg-meta a { color: var(--accent); }
+    /* Telefon: küçük resim solda, ince satır kartlar */
+    @media (max-width: 760px) {
+      .dlg-intro { margin-bottom: 12px !important; font-size: 13.5px !important; line-height: 1.45; }
+      .dlg-list { gap: 8px; }
+      .dlg { grid-template-columns: 132px minmax(0, 1fr); gap: 0; align-items: stretch; min-height: 92px; padding: 0; overflow: hidden; border-radius: 12px; }
+      .dlg-thumb { border-radius: 0; }
+      .dlg-thumb img { position: absolute; inset: 0; width: 100%; height: 100%; aspect-ratio: auto; }
+      .dlg-thumb::after { width: 38px; height: 27px; border-radius: 7px; font-size: 13px; }
+      .dlg > div { display: flex; flex-direction: column; justify-content: center; min-width: 0; padding: 8px 12px; }
+      .dlg-num { font-size: 11.5px; }
+      .dlg h2 { font-size: 16.5px; line-height: 1.24; margin: 1px 0 3px; }
+      .dlg p { display: none; }
+      .dlg-meta { font-size: 12px; }
+    }
+  </style>
+  <main class="wide-container">
+    <h1 style="font-family:var(--font-serif); font-size:28px; margin:0 0 4px;">{t(lang, 'navDialogues')}</h1>
+    <p class="dlg-intro" style="font-family:var(--font-ui); font-size:14.5px; color:var(--ink-muted); margin:0 0 28px; max-width:760px;">{intro[lang]}</p>
+
+    <div class="dlg-list">
+      {episodes.map((e) => (
+        <article class="dlg">
+          <a class="dlg-thumb" href={e.href} aria-label={e.title}>
+            <img src={e.yt ? `https://i.ytimg.com/vi/${e.yt}/hqdefault.jpg` : (e.cover_image || '/images/kapak-yok.svg')} alt={e.title} loading="lazy" />
+          </a>
+          <div>
+            <div class="dlg-num">{partLabel[lang]} {e.n}</div>
+            <h2><a href={e.href}>{e.shortTitle}</a></h2>
+            {e.subtitle && <p>{e.subtitle}</p>}
+            <div class="dlg-meta">
+              {formatDate(e.published_at, lang)}
+              {e.yt && <> · <a href={`https://www.youtube.com/watch?v=${e.yt}`} target="_blank" rel="noopener">{ytLabel[lang]}</a></>}
+            </div>
+          </div>
+        </article>
+      ))}
+    </div>
+  </main>
+</BaseLayout>

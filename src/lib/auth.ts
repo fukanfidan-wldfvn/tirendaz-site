@@ -24,6 +24,15 @@ export function verifyPassword(password: string, storedHash: string): boolean {
   return crypto.timingSafeEqual(derived, storedBuf);
 }
 
+export function sessionSecret(): string {
+  const s = process.env.SESSION_SECRET;
+  if (s && s.length >= 16) return s;
+  if (process.env.NODE_ENV === 'production') {
+    throw new Error('SESSION_SECRET tanımlı değil veya çok kısa (en az 16 karakter). .env dosyasını kontrol edin.');
+  }
+  return 'dev-secret';
+}
+
 export function sha256(val: string): string {
   return crypto.createHash('sha256').update(val).digest('hex');
 }
@@ -66,7 +75,7 @@ export function createAdminSession(
     .replace('T', ' ')
     .slice(0, 19);
 
-  const ipHash = sha256(ip + (process.env.SESSION_SECRET || 'dev-secret'));
+  const ipHash = sha256(ip + sessionSecret());
 
   db.prepare(`
     INSERT INTO admin_sessions (user_id, token_hash, expires_at, ip_hash, user_agent)
@@ -178,6 +187,31 @@ export async function requestPasswordReset(email: string, origin: string): Promi
   }
 }
 
+/** Yeni yönetici için tek kullanımlık şifre belirleme bağlantısı (3 gün). Eski bağlantıları geçersiz kılar. */
+export function createInviteLink(userId: number, origin: string): string {
+  const db = getDb();
+  const raw = crypto.randomBytes(32).toString('hex');
+  const expires = new Date(Date.now() + 72 * 3600 * 1000).toISOString().replace('T', ' ').slice(0, 19);
+  db.prepare(`UPDATE password_reset_tokens SET used_at = datetime('now') WHERE user_id = ? AND used_at IS NULL`).run(userId);
+  db.prepare(`INSERT INTO password_reset_tokens (user_id, token_hash, expires_at) VALUES (?, ?, ?)`).run(userId, sha256(raw), expires);
+  return `${origin}/yonetim/sifre-sifirla?token=${raw}`;
+}
+
+/** Giriş yapmış yöneticinin şifresini yeniden doğrular (5 hatada 15 dakika kilit). Sorun varsa mesaj döner. */
+export function confirmPassword(userId: number, password: string): string {
+  const db = getDb();
+  const user = db.prepare('SELECT password_hash, failed_attempts, locked_until FROM admin_users WHERE id = ?').get(userId) as any;
+  if (user.locked_until && new Date(user.locked_until.replace(' ', 'T') + 'Z').getTime() > Date.now()) return 'Çok fazla hatalı deneme yapıldı. 15 dakika sonra tekrar deneyin.';
+  if (!verifyPassword(password, user.password_hash)) {
+    const n = (user.failed_attempts || 0) + 1;
+    db.prepare('UPDATE admin_users SET failed_attempts = ?, locked_until = ? WHERE id = ?')
+      .run(n, n >= MAX_FAILED_ATTEMPTS ? new Date(Date.now() + LOCKOUT_MINUTES * 60000).toISOString().replace('T', ' ').slice(0, 19) : null, userId);
+    return 'Şifreniz yanlış.';
+  }
+  db.prepare('UPDATE admin_users SET failed_attempts = 0, locked_until = NULL WHERE id = ?').run(userId);
+  return '';
+}
+
 export function completePasswordReset(
   rawToken: string,
   newPassword: string
@@ -204,7 +238,7 @@ export function completePasswordReset(
   const newHash = hashPassword(newPassword);
   db.prepare(`UPDATE admin_users SET password_hash = ?, failed_attempts = 0, locked_until = NULL WHERE id = ?`)
     .run(newHash, row.user_id);
-  db.prepare(`UPDATE password_reset_tokens SET used_at = datetime('now') WHERE id = ?`).run(row.id);
+  db.prepare(`UPDATE password_reset_tokens SET used_at = datetime('now') WHERE user_id = ? AND used_at IS NULL`).run(row.user_id);
   // Invalidate all active sessions for security
   db.prepare(`DELETE FROM admin_sessions WHERE user_id = ?`).run(row.user_id);
 

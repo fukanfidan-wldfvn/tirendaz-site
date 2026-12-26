@@ -8,7 +8,7 @@ if (Astro.request.method === 'POST') {
   const email = String(form.get('email') || '').trim();
   if (email) {
     try {
-      await requestPasswordReset(email, Astro.url.origin);
+      await requestPasswordReset(email, (process.env.SITE_URL || Astro.url.origin).replace(/\/$/, ''));
     } catch {}
   }
   submitted = true;

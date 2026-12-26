@@ -112,11 +112,7 @@ function hashPassword(password) {
   return `scrypt:${salt}:${derived}`;
 }
 
-// 1. Seed default dev admin (username: admin, pass: TirendazDev2026! — MUST change in prod)
-db.prepare(`
-  INSERT OR IGNORE INTO admin_users (username, email, password_hash)
-  VALUES (?, ?, ?)
-`).run('admin', 'admin@tirendaz.com', hashPassword('TirendazDev2026!'));
+// 1. Varsayılan yönetici hesabı açılmaz. Hesap için: node --env-file=.env src/db/yonetici-ekle.mjs KULLANICI_ADI E_POSTA
 
 db.prepare(`INSERT OR IGNORE INTO site_settings (key, value) VALUES (?, ?)`).run('seo_assistant_enabled', 'true');
 
@@ -162,7 +158,7 @@ const upsertGlossary = db.prepare(`
 upsertGlossary.run(
   'tr',
   'mecrâ',
-  'Kısa okları uzun çekişli yaylarla atmak için kullanılan, kemik veya sert ağaçtan oyulmuş oluklu ok yatağı (nâvek/siper).',
+  'Kısa okları uzun çekişli yaylarla atmak için kullanılan, bambudan veya ahşaptan oyulmuş oluklu ok yatağı (nâvek).',
   'mecrâ',
   JSON.stringify(['ok oluğu', 'kısa ok yatağı'])
 );
@@ -183,7 +179,7 @@ upsertGlossary.run(
 upsertGlossary.run(
   'en',
   'majra',
-  'A grooved wooden or bone arrow guide allowing short, light flight arrows to be shot from a full-draw composite bow.',
+  'A grooved bamboo or wooden arrow guide allowing short, light flight arrows to be shot from a full-draw composite bow.',
   'majra',
   JSON.stringify(['arrow guide', 'overdraw trough'])
 );

@@ -1,0 +1,639 @@
+---
+import type { Lang } from '../i18n/translations';
+
+interface Props {
+  lang: Lang;
+}
+
+const { lang } = Astro.props;
+
+// Görsel kaynağı: fotoğrafın alındığı müze / kurum ve lisans bilgisi buraya yazılacak.
+// Boş bırakılırsa altyazıda kaynak satırı gösterilmez.
+const IMAGE_CREDIT = '';
+
+// Noktaların fotoğraf üzerindeki yeri (% olarak, sol üst köşeden; fotoğrafın üst ve alt boşluğu kırpılmış hâline göre).
+// tag: etiketin noktaya göre hangi yönde açılacağı.
+const PINS: Record<string, { x: number; y: number; tag: 'up' | 'down' | 'left' | 'right' }> = {
+  kabza:     { x: 60.3, y: 27.9, tag: 'down' },
+  tir:       { x: 69.8, y: 23.5, tag: 'down' }, // kabza boğazı: kaplamanın bittiği yer
+  celik:     { x: 61.3, y: 14.0, tag: 'up' },
+  sal:       { x: 33.3, y: 21.9, tag: 'down' },
+  kasangozu: { x: 10.6, y: 32.7, tag: 'right' },
+  kasan:     { x: 4.7,  y: 58.0, tag: 'right' },
+  bas:       { x: 8.1,  y: 81.5, tag: 'right' },
+  kopru:     { x: 93.3, y: 79.7, tag: 'down' }, // kasan ile başın birleştiği yer, karın (dış) tarafı
+  tonc:      { x: 85.3, y: 82.9, tag: 'left' },
+};
+
+type Part = { id: keyof typeof PINS; name: string; short: string; desc: string[] };
+
+const COPY: Record<Lang, {
+  kicker: string;
+  title: string;
+  sub: string;
+  caption: string;
+  creditLabel: string;
+  parts: Part[];
+}> = {
+  tr: {
+    kicker: 'Müze Parçası İncelemesi',
+    title: 'Osmanlı Yayının Anatomisi',
+    sub: 'Fotoğraftaki numaralara ya da parça adlarına tıklayarak yayın bölümlerini inceleyin. Sal, kasan gözü, kasan, yay başı, kiriş köprüsü ve tonç kertiği yayın iki kolunda da simetrik olarak bulunur.',
+    caption: 'Kurulmamış (yasık) hâlde Türk-Osmanlı yayı',
+    creditLabel: 'Görsel',
+    parts: [
+      {
+        id: 'kabza', short: 'Kabza', name: 'Kabza',
+        desc: [
+          'Yayın ortasındaki, elle kavranan ve esnemeyen tutamaktır. Çekiş kuvveti buradan iki kola dağılır.',
+          'Karın tarafı düze yakın, sırt tarafı kabarıktır.',
+        ],
+      },
+      {
+        id: 'tir', short: 'Tir Geçimi', name: 'Tir Geçimi',
+        desc: [
+          'Okun atış sırasında yaya değerek geçtiği yerdir. Kabzanın bitip salın başladığı dar kısımdadır; buraya kabza boğazı da denir.',
+          '“Tir”, Farsça ok demektir.',
+        ],
+      },
+      {
+        id: 'celik', short: 'Çelik', name: 'Çelik (İbrancak)',
+        desc: [
+          'Yayın karnındaki iki manda boynuzu şeridinin kabza ortasında birleştiği yere konan kemik parçadır.',
+          'Dışarıdan ince, açık renkli bir çizgi olarak görülür.',
+        ],
+      },
+      {
+        id: 'sal', short: 'Sal', name: 'Sal',
+        desc: [
+          'Kabza ile kasan gözü arasındaki, asıl bükülen ve enerjiyi depolayan bölümdür.',
+          'Yay çekilince karındaki boynuz sıkışmaya, sırttaki sinir gerilmeye direnir; ok bu enerjiyle fırlar.',
+        ],
+      },
+      {
+        id: 'kasangozu', short: 'Kasan Gözü', name: 'Kasan Gözü',
+        desc: [
+          'Sal ile kasanın birleştiği, hafif açılı geçiş noktasıdır.',
+          'Esneyen sal burada sona erer ve sert kasan başlar. Yay kurulduğunda kolun geriye doğru kıvrılmaya başladığı yer de burasıdır.',
+        ],
+      },
+      {
+        id: 'kasan', short: 'Kasan', name: 'Kasan',
+        desc: [
+          'Sal ile yay başı arasındaki, üçgen kesitli ve yarı esneyen bölümdür.',
+          'Atışta kaldıraç gibi çalışır; kısa kollu Türk yayının oka yüksek hız vermesini sağlar.',
+        ],
+      },
+      {
+        id: 'bas', short: 'Yay Başı', name: 'Yay Başı',
+        desc: [
+          'Kasanın ucuna açılı eklenen, esnemeyen uç parçadır.',
+          'Genellikle sert ağaçtan yapılır; kirişin takıldığı tonç kertiğini taşır.',
+        ],
+      },
+      {
+        id: 'kopru', short: 'Kiriş Köprüsü', name: 'Kiriş Köprüsü',
+        desc: [
+          'Kasan ile yay başının birleştiği yerde, kirişin oturduğu bölümdür.',
+          'Kemikten ya da boynuzdan yapılan ayrı bir parçadır. Kırım Tatar yaylarının çoğunda bulunur, Osmanlı yaylarında ise nadiren görülür.',
+        ],
+      },
+      {
+        id: 'tonc', short: 'Tonç Kertiği', name: 'Tonç Kertiği',
+        desc: [
+          'Yay başının ucundaki çentiktir.',
+          'Yay kurulurken ham ipek kirişin iki ucundaki ilmekler bu kertiklere takılır ve atışta yerinden kaymaz.',
+        ],
+      },
+    ],
+  },
+  en: {
+    kicker: 'Museum Piece Study',
+    title: 'Anatomy of the Ottoman Bow',
+    sub: 'Click the numbers on the photo or the part names to explore each section of the bow. The sal, kasan gözü, kasan, bow head, string bridge and tonç nock appear symmetrically on both limbs.',
+    caption: 'Turkish-Ottoman bow, unstrung (yasık)',
+    creditLabel: 'Image',
+    parts: [
+      {
+        id: 'kabza', short: 'Kabza', name: 'Kabza (Grip)',
+        desc: [
+          'The rigid handle in the middle of the bow. The force of the draw passes from here to both limbs.',
+          'Its belly side is nearly flat and its back bulges outwards.',
+        ],
+      },
+      {
+        id: 'tir', short: 'Arrow Pass', name: 'Arrow Pass (Tir Geçimi)',
+        desc: [
+          'The place where the arrow touches the bow as it passes: the narrow part where the grip ends and the sal begins, also called the kabza boğazı.',
+          'Tir is the Persian word for arrow.',
+        ],
+      },
+      {
+        id: 'celik', short: 'Çelik', name: 'Çelik (İbrancak)',
+        desc: [
+          'The bone piece set where the two strips of buffalo horn on the belly meet, in the middle of the grip.',
+          'From outside it shows as a thin, light line.',
+        ],
+      },
+      {
+        id: 'sal', short: 'Sal', name: 'Sal (Working Limb)',
+        desc: [
+          'The part between the grip and the kasan gözü, which does the bending and stores the energy.',
+          'When the bow is drawn, the horn on the belly resists compression and the sinew on the back resists tension.',
+        ],
+      },
+      {
+        id: 'kasangozu', short: 'Kasan Gözü', name: 'Kasan Gözü',
+        desc: [
+          'The slightly angled transition point where the sal meets the kasan.',
+          'The flexing sal ends here and the rigid kasan begins. When the bow is strung, this is also where the limb starts to curve backwards.',
+        ],
+      },
+      {
+        id: 'kasan', short: 'Kasan', name: 'Kasan',
+        desc: [
+          'The semi-flexible part between the sal and the bow head, triangular in cross-section.',
+          'It works as a lever during the shot and helps the short Turkish bow give the arrow its high speed.',
+        ],
+      },
+      {
+        id: 'bas', short: 'Bow Head', name: 'Bow Head (Yay Başı)',
+        desc: [
+          'The rigid tip piece joined to the end of the kasan at an angle.',
+          'Usually made of hard wood, it carries the tonç nock that holds the string.',
+        ],
+      },
+      {
+        id: 'kopru', short: 'String Bridge', name: 'String Bridge (Kiriş Köprüsü)',
+        desc: [
+          'Where the string rests, at the joint of the kasan and the bow head.',
+          'A separate piece made of bone or horn. It is found on most Crimean Tatar bows but only rarely on Ottoman ones.',
+        ],
+      },
+      {
+        id: 'tonc', short: 'Tonç Nock', name: 'Tonç Nock (Tonç Kertiği)',
+        desc: [
+          'The notch at the end of the bow head.',
+          'When the bow is strung, the loops of the raw-silk string sit in these notches and stay in place during the shot.',
+        ],
+      },
+    ],
+  },
+  hu: {
+    kicker: 'Múzeumi darab vizsgálata',
+    title: 'Az oszmán íj anatómiája',
+    sub: 'Kattintson a fényképen lévő számokra vagy a részek nevére az íj egyes szakaszainak megtekintéséhez. A sal, a kasan gözü, a kasan, az íjvég és a tonç-vájat mindkét karon szimmetrikusan megtalálható.',
+    caption: 'Török-oszmán íj, felajzatlan (yasık) állapotban',
+    creditLabel: 'Kép',
+    parts: [
+      {
+        id: 'kabza', short: 'Kabza', name: 'Kabza (Markolat)',
+        desc: [
+          'Az íj merev középső markolata, amelyet az íjász a kezében tart. A húzóerő innen oszlik el egyenletesen a két karra.',
+          'A török íj markolata a hasoldalon meglehetősen lapos, a háta viszont kifelé domborodik. A képen látható íjon a markolat díszített vörös borításáról könnyen felismerhető.',
+          'A vesszőt a markolat jobb oldaláról lövik ki.',
+        ],
+      },
+      {
+        id: 'celik', short: 'Çelik', name: 'Çelik (İbrancak)',
+        desc: [
+          'Az íj hasára két külön bivalyszaru-lemezt illesztenek, amelyek a markolat pontos közepén érnek össze.',
+          'Az illesztésbe helyezett csontdarabot çeliknek vagy ibrancaknak nevezik. A markolat hasoldalán vékony, világos vonalként látszik.',
+        ],
+      },
+      {
+        id: 'sal', short: 'Sal', name: 'Sal (Rugózó kar)',
+        desc: [
+          'A markolat és a kasan gözü közötti szakasz, ahol az íj ténylegesen hajlik és energiát tárol.',
+          'A török íj összetett íj: a fa mag hasoldalára szarut, hátoldalára inat ragasztanak. Húzáskor a szaru a nyomásnak, az ín a húzásnak áll ellen, és ez az energia repíti el a vesszőt.',
+          'A képen látható íj salján aranyozott félholdak, csillagok és indás díszítés látható.',
+        ],
+      },
+      {
+        id: 'kasangozu', short: 'Kasan Gözü', name: 'Kasan Gözü',
+        desc: [
+          'Enyhén szögben megtört átmeneti pont, ahol a sal a kasanhoz csatlakozik.',
+          'Itt ér véget a hajló sal és kezdődik a merev kasan. Felajzott íjon a kar itt kezd hátrafelé ívelni.',
+        ],
+      },
+      {
+        id: 'kasan', short: 'Kasan', name: 'Kasan',
+        desc: [
+          'A kar végéhez közeli merev, megerősített szakasz.',
+          'A kasan lövéskor nem hajlik, hanem emelőként működik, így a rövid török íj a méretéhez képest meglepően nagy sebességet ad a vesszőnek.',
+          'Felajzatlan íjon, mint a képen is, a kasanok erősen befelé hajlanak a végek felé.',
+        ],
+      },
+      {
+        id: 'bas', short: 'Íjvég', name: 'Íjvég (Yay Başı)',
+        desc: [
+          'A kasan végéhez szögben illesztett merev végdarab.',
+          'Többnyire keményfából készül, és ezen található a tonç-vájat, ahová az ideg kapcsolódik. A kasan és az íjvég szögletes illesztése jól látszik a képen.',
+        ],
+      },
+      {
+        id: 'tonc', short: 'Tonç-vájat', name: 'Tonç-vájat (Tonç Kertiği)',
+        desc: [
+          'Az íjvég legvégén lévő bevágás.',
+          'Felajzáskor a nyersselyemből font ideg két végén lévő hurkokat a két íjvég vájatába illesztik, így az ideg lövés közben sem csúszik el.',
+        ],
+      },
+    ],
+  },
+  pl: {
+    kicker: 'Studium eksponatu muzealnego',
+    title: 'Anatomia łuku osmańskiego',
+    sub: 'Kliknij numery na zdjęciu lub nazwy części, aby poznać poszczególne elementy łuku. Sal, kasan gözü, kasan, koniec łuku i nacięcie tonç występują symetrycznie na obu ramionach.',
+    caption: 'Łuk turecko-osmański w stanie niezałożonym (yasık)',
+    creditLabel: 'Zdjęcie',
+    parts: [
+      {
+        id: 'kabza', short: 'Kabza', name: 'Kabza (Majdan)',
+        desc: [
+          'Sztywny uchwyt pośrodku łuku, trzymany przez łucznika. Stąd siła naciągu rozkłada się równomiernie na oba ramiona.',
+          'W łuku tureckim strona brzuśca majdanu jest dość płaska, a grzbiet wybrzusza się na zewnątrz. Na łuku ze zdjęcia majdan łatwo rozpoznać po zdobionym czerwonym pokryciu.',
+          'Strzałę wypuszcza się z prawej strony majdanu.',
+        ],
+      },
+      {
+        id: 'celik', short: 'Çelik', name: 'Çelik (İbrancak)',
+        desc: [
+          'Na brzuścu łuku układa się dwie oddzielne listwy z rogu bawolego, które stykają się dokładnie pośrodku majdanu.',
+          'Kościany element osadzony w tym złączu nazywa się çelik lub ibrancak. Widać go jako cienką, jasną linię po stronie brzuśca majdanu.',
+        ],
+      },
+      {
+        id: 'sal', short: 'Sal', name: 'Sal (Ramię)',
+        desc: [
+          'Odcinek między majdanem a kasan gözü, w którym łuk faktycznie się ugina i magazynuje energię.',
+          'Łuk turecki jest łukiem kompozytowym: do brzuśca drewnianego rdzenia przykleja się róg, a do grzbietu ścięgno. Przy naciągu róg opiera się ściskaniu, a ścięgno rozciąganiu, i ta energia wyrzuca strzałę.',
+          'Na łuku ze zdjęcia sal zdobią złocone półksiężyce, gwiazdy i ornament roślinny.',
+        ],
+      },
+      {
+        id: 'kasangozu', short: 'Kasan Gözü', name: 'Kasan Gözü',
+        desc: [
+          'Lekko załamany punkt przejścia, w którym sal łączy się z kasan.',
+          'Tu kończy się uginające się sal, a zaczyna sztywny kasan. Po założeniu cięciwy w tym miejscu ramię zaczyna wyginać się do tyłu.',
+        ],
+      },
+      {
+        id: 'kasan', short: 'Kasan', name: 'Kasan',
+        desc: [
+          'Sztywny, usztywniony odcinek blisko końca ramienia.',
+          'Kasan nie ugina się podczas strzału, lecz działa jak dźwignia, dzięki czemu krótki łuk turecki nadaje strzale prędkość, jakiej nie oczekuje się po łuku tej długości.',
+          'W łuku niezałożonym, jak na zdjęciu, kasany silnie zawijają się do wewnątrz ku końcom.',
+        ],
+      },
+      {
+        id: 'bas', short: 'Koniec', name: 'Koniec łuku (Yay Başı)',
+        desc: [
+          'Sztywna końcówka połączona pod kątem z końcem kasan.',
+          'Zwykle wykonana z twardego drewna, ma nacięcie tonç, w którym mocuje się cięciwę. Kątowe połączenie kasan z końcem łuku jest dobrze widoczne na zdjęciu.',
+        ],
+      },
+      {
+        id: 'tonc', short: 'Nacięcie tonç', name: 'Nacięcie tonç (Tonç Kertiği)',
+        desc: [
+          'Nacięcie na samym końcu końcówki łuku.',
+          'Przy zakładaniu cięciwy pętle na obu końcach cięciwy z surowego jedwabiu osadza się w tych nacięciach na obu końcach łuku, dzięki czemu cięciwa nie przesuwa się podczas strzału.',
+        ],
+      },
+    ],
+  },
+};
+
+const c = COPY[lang];
+
+// Yayın enine kesiti: kendi çizimimiz (fotoğraf değil)
+const SECTION = lang === 'tr'
+  ? {
+      title: 'Yayın kesiti: boynuz, ahşap ve sinir', alt: 'Bileşik Türk yayının enine kesiti çizimi: üstte boynuz, ortada ahşap çekirdek, altta sinir',
+      layers: [
+        ['boynuz', 'Boynuz', 'Karın tarafı, okçuya bakan yüz. Yay çekilince sıkışmaya direnir.'],
+        ['ahsap', 'Ahşap çekirdek', 'Yayın iskeleti. Tutkal iyi tutunsun diye iki yüzüne “taşin” denen oluklar açılır; sinir tarafındakiler daha küçüktür.'],
+        ['sinir', 'Sinir (tendon)', 'Sırt tarafı, hedefe bakan yüz. Yay çekilince gerilmeye direnir.'],
+      ],
+    }
+  : {
+      title: 'Cross-section: horn, wood and sinew', alt: 'Drawing of the cross-section of a composite Turkish bow: horn on top, wooden core in the middle, sinew below',
+      layers: [
+        ['boynuz', 'Horn', 'The belly, facing the archer. It resists compression when the bow is drawn.'],
+        ['ahsap', 'Wooden core', 'The skeleton of the bow. Grooves called taşin are cut into both faces so that the glue holds; those on the sinew side are smaller.'],
+        ['sinir', 'Sinew (tendon)', 'The back, facing the target. It resists tension when the bow is drawn.'],
+      ],
+    };
+// Boynuz ile ahşabın birbirine geçtiği dişler
+const TEETH = Array.from({ length: 10 }, (_, i) => `L${26 + i * 31} ${98 - Math.sin((i / 10) * Math.PI) * 4} L${41.5 + i * 31} ${74 - Math.sin(((i + 0.5) / 10) * Math.PI) * 4}`).join(' ') + ' L336 98';
+// Ahşap ile sinir arasındaki daha küçük taşin dişleri: ahşabın alt eğrisi boyunca
+const lower = (x: number) => 98 + 42 * Math.pow(1 - Math.pow(Math.abs(x - 180) / 180, 2.6), 0.62);
+const FINE = Array.from({ length: 61 }, (_, i) => { const x = 360 - i * 6; return `L${x} ${(lower(x) + (i % 2 ? 3.6 : -3.6)).toFixed(1)}`; }).join(' ');
+const BODY = 'M10 92 C10 34 70 12 180 12 C290 12 350 34 350 92 C350 142 290 166 180 166 C70 166 10 142 10 92 Z';
+---
+
+<section class="wide-container" style="padding-top: 10px; padding-bottom: 44px;">
+  <style>
+    .bowph-card {
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      background: var(--bg);
+      overflow: hidden;
+      display: grid;
+      grid-template-columns: 1.32fr 0.68fr;
+      align-items: stretch;
+    }
+    .bowph-figure {
+      margin: 0;
+      background: #FFFFFF;
+      border-right: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      padding: 14px 22px 14px;
+    }
+    .bowph-stage {
+      position: relative;
+      width: 100%;
+      aspect-ratio: 780 / 269; /* fotoğraf 780x340; boş üst ve alt kısmı görünmez */
+    }
+    .bowph-stage img {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      object-position: 50% 62.0%;
+      display: block;
+    }
+    .bowph-pin {
+      position: absolute;
+      transform: translate(-50%, -50%);
+      width: 26px;
+      height: 26px;
+      padding: 0;
+      border-radius: 50%;
+      border: 2px solid #FFFFFF;
+      background: var(--accent);
+      color: #FFFFFF;
+      font-family: var(--font-ui);
+      font-size: 12px;
+      font-weight: 700;
+      line-height: 1;
+      cursor: pointer;
+      box-shadow: 0 2px 8px rgba(0,0,0,0.28);
+      transition: transform 0.15s ease, background 0.15s ease;
+      z-index: 2;
+    }
+    .bowph-pin:hover,
+    .bowph-pin:focus-visible { transform: translate(-50%, -50%) scale(1.12); }
+    .bowph-pin:focus-visible { outline: 2px solid var(--accent-2); outline-offset: 2px; }
+    .bowph-pin.active { background: var(--accent-2); z-index: 3; }
+    .bowph-tag {
+      position: absolute;
+      white-space: nowrap;
+      background: rgba(30,20,22, 0.88);
+      color: #F7F3EA;
+      font-size: 11px;
+      font-weight: 600;
+      padding: 3px 7px;
+      border-radius: 5px;
+      pointer-events: none;
+    }
+    .bowph-tag[data-dir='up']    { bottom: calc(100% + 6px); left: 50%; transform: translateX(-50%); }
+    .bowph-tag[data-dir='down']  { top: calc(100% + 6px);    left: 50%; transform: translateX(-50%); }
+    .bowph-tag[data-dir='left']  { right: calc(100% + 6px);  top: 50%;  transform: translateY(-50%); }
+    .bowph-tag[data-dir='right'] { left: calc(100% + 6px);   top: 50%;  transform: translateY(-50%); }
+    .bowph-caption {
+      font-family: var(--font-ui);
+      font-size: 11.5px;
+      color: var(--ink-muted);
+      text-align: center;
+      margin-top: 6px;
+    }
+
+    .bowph-section {
+      display: grid;
+      grid-template-columns: minmax(150px, 200px) 1fr;
+      gap: 22px;
+      align-items: center;
+      margin-top: 12px;
+      padding-top: 14px;
+      border-top: 1px solid var(--border);
+    }
+    .bowph-section svg { width: 100%; height: auto; display: block; }
+    .bowph-section h3 { font-family: var(--font-serif); font-size: 17px; line-height: 1.25; margin: 0 0 8px; color: #1F1D1A; }
+    .bowph-section ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+    .bowph-section li { position: relative; padding-left: 22px; font-family: var(--font-ui); font-size: 13px; line-height: 1.45; color: #55514A; }
+    .bowph-section li b { color: #1F1D1A; }
+    .bowph-section li::before { content: ''; position: absolute; left: 0; top: 3px; width: 13px; height: 13px; border-radius: 3px; background: #26292C; }
+    .bowph-section li[data-layer='ahsap']::before { background: #E3C08C; }
+    .bowph-section li[data-layer='sinir']::before { background: #9C7644; }
+
+    .bowph-info {
+      padding: 18px 26px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      background: var(--bg);
+    }
+    .bowph-kicker { font-family: var(--font-ui); font-size: 11.5px; font-weight: 700; color: var(--accent-2); margin-bottom: 4px; }
+    .bowph-info h2 { font-family: var(--font-serif); font-size: 25px; line-height: 1.2; margin: 0 0 8px; color: var(--ink); }
+    .bowph-sub { font-family: var(--font-ui); font-size: 13px; line-height: 1.5; color: var(--ink-muted); margin: 0; }
+    .bowph-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+    .bowph-chip {
+      font-family: var(--font-ui);
+      font-size: 12px;
+      font-weight: 600;
+      padding: 5px 10px;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--ink);
+      cursor: pointer;
+    }
+    .bowph-chip .n { opacity: 0.6; margin-right: 4px; }
+    .bowph-chip.active { background: var(--accent); color: #fff; border-color: var(--accent); }
+    .bowph-chip:focus-visible { outline: 2px solid var(--accent-2); outline-offset: 2px; }
+    .bowph-detail {
+      background: var(--surface);
+      border-left: 3px solid var(--accent-2);
+      border-radius: 0 8px 8px 0;
+      padding: 14px 16px;
+    }
+    .bowph-detail h3 { font-family: var(--font-serif); font-size: 20px; margin: 0 0 6px; color: var(--ink); }
+    .bowph-detail p { font-size: 14.5px; line-height: 1.58; color: var(--ink-muted); margin: 0 0 8px; }
+    .bowph-detail p:last-child { margin-bottom: 0; }
+    .bowph-desc[hidden] { display: none; }
+
+    /* Bilgisayar: basık kart */
+    @media (min-width: 961px) {
+      .bowph-card { grid-template-columns: 1.22fr 0.78fr; }
+      .bowph-figure { padding: 16px 22px 10px; }
+      .bowph-stage { width: 100%; }
+      .bowph-caption { margin-top: 2px; font-size: 11px; }
+      .bowph-section { grid-template-columns: 128px 1fr; gap: 16px; margin-top: 6px; padding-top: 8px; }
+      .bowph-section h3 { font-size: 15px; margin-bottom: 3px; }
+      .bowph-section ul { gap: 1px; }
+      .bowph-section li { padding-left: 19px; font-size: 12px; line-height: 1.4; }
+      .bowph-section li::before { width: 11px; height: 11px; }
+      .bowph-info { padding: 14px 22px 12px; gap: 9px; }
+      .bowph-kicker { display: none; }
+      .bowph-info h2 { font-size: 21px; margin-bottom: 4px; }
+      .bowph-sub { font-size: 12.5px; line-height: 1.42; }
+      .bowph-chips { gap: 5px; }
+      .bowph-detail { padding: 9px 14px; }
+      .bowph-detail h3 { font-size: 17px; margin-bottom: 2px; }
+      .bowph-detail p { font-size: 13.5px; line-height: 1.45; margin-bottom: 4px; }
+    }
+    @media (max-width: 960px) {
+      .bowph-card { grid-template-columns: 1fr; }
+      /* sıra: fotoğraf, parça adları ve açıklama, en sonda kesit çizimi */
+      .bowph-card { background: #FFFFFF; }
+      .bowph-figure { display: contents; }
+      /* Safari, en-boy oranı olan ızgara öğesini genişletmiyor (genişlik 0 kalıyor): ölçü açıkça verilir */
+      .bowph-stage { box-sizing: border-box; width: calc(100% - 28px); min-width: 0; justify-self: center; margin: 22px 0 0; aspect-ratio: auto; height: 0; padding-top: calc((100% - 28px) * 269 / 780); }
+      .bowph-caption { padding-bottom: 12px; border-bottom: 1px solid var(--border); }
+      .bowph-info { order: 1; }
+      .bowph-section { order: 2; margin: 0; padding: 20px 26px 24px; }
+    }
+    /* Telefon: kısa kart. Parça adları yana kaydırılan tek satır, kesit çizimi açıklamanın solunda */
+    @media (max-width: 760px) {
+      .bowph-stage { margin-top: 14px; }
+      .bowph-tag, .bowph-kicker, .bowph-sub { display: none; }
+      .bowph-pin { width: 20px; height: 20px; font-size: 10px; border-width: 1.5px; }
+      .bowph-caption { margin-top: 2px; padding-bottom: 8px; font-size: 11px; }
+      .bowph-info { padding: 10px 14px 12px; gap: 8px; min-width: 0; }
+      .bowph-info h2 { font-size: 19px; margin: 0; }
+      .bowph-chips { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; margin: 0 -14px; padding: 1px 14px; }
+      .bowph-chips::-webkit-scrollbar { display: none; }
+      .bowph-chip { flex: none; padding: 8px 11px; }
+      .bowph-detail { padding: 8px 12px; }
+      .bowph-detail h3 { font-size: 17px; margin-bottom: 2px; }
+      .bowph-detail p { font-size: 14px; line-height: 1.45; margin-bottom: 4px; }
+      .bowph-section { grid-template-columns: 92px minmax(0, 1fr); gap: 12px; padding: 12px 14px; }
+      .bowph-section h3 { font-size: 15px; margin-bottom: 4px; }
+      .bowph-section ul { gap: 2px; }
+      .bowph-section li { padding-left: 17px; font-size: 12px; line-height: 1.38; }
+      .bowph-section li::before { width: 11px; height: 11px; }
+    }
+  </style>
+
+  <div class="bowph-card" id="bowphRoot">
+    <figure class="bowph-figure">
+      <div class="bowph-stage">
+        <img
+          src="/images/osmanli-yayi-muze.jpg"
+          alt={c.caption}
+          width="780"
+          height="340"
+          loading="lazy"
+          decoding="async"
+        />
+        {c.parts.map((p, idx) => {
+          const pin = PINS[p.id];
+          return (
+            <button
+              type="button"
+              class={`bowph-pin ${idx === 0 ? 'active' : ''}`}
+              style={`left: ${pin.x}%; top: ${pin.y}%;`}
+              data-part-id={p.id}
+              aria-label={p.name}
+              aria-pressed={idx === 0 ? 'true' : 'false'}
+            >
+              {idx + 1}
+              <span class="bowph-tag" data-dir={pin.tag}>{p.short}</span>
+            </button>
+          );
+        })}
+      </div>
+      <figcaption class="bowph-caption">
+        {c.caption}{IMAGE_CREDIT && <> · {c.creditLabel}: {IMAGE_CREDIT}</>}
+      </figcaption>
+
+      <div class="bowph-section">
+        <svg viewBox="0 0 360 178" role="img" aria-label={SECTION.alt}>
+          <defs>
+            <clipPath id="bowphClip"><path d={BODY}></path></clipPath>
+            <linearGradient id="bowphHorn" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#4A4E52"></stop><stop offset="0.35" stop-color="#26292C"></stop><stop offset="1" stop-color="#17191B"></stop></linearGradient>
+            <linearGradient id="bowphWood" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#EBCFA2"></stop><stop offset="1" stop-color="#D9B27C"></stop></linearGradient>
+            <linearGradient id="bowphSinew" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#B08A55"></stop><stop offset="1" stop-color="#8A6536"></stop></linearGradient>
+          </defs>
+          <g clip-path="url(#bowphClip)">
+            <rect width="360" height="178" fill="url(#bowphSinew)"></rect>
+            <g stroke="#E3C795" stroke-opacity="0.45" stroke-width="1" fill="none">
+              {[0, 5, 10, 15, 20].map((k) => <path d={`M0 ${104 + k} C40 ${142 + k} 110 ${144 + k} 180 ${144 + k} C250 ${144 + k} 320 ${142 + k} 360 ${104 + k}`}></path>)}
+            </g>
+            <path d={`M0 0 H360 V98 ${FINE} L0 98 Z`} fill="url(#bowphWood)"></path>
+            <g stroke="#B98F58" stroke-opacity="0.4" stroke-width="1" fill="none">
+              {[0, 9, 18, 27].map((k) => <path d={`M20 ${100 + k} C100 ${108 + k} 240 ${92 + k} 340 ${102 + k}`}></path>)}
+            </g>
+            <path d={`M0 0 L0 98 ${TEETH} L360 98 L360 0 Z`} fill="url(#bowphHorn)"></path>
+            <path d="M52 40 C110 22 240 20 300 36" stroke="#FFFFFF" stroke-opacity="0.16" stroke-width="7" stroke-linecap="round" fill="none"></path>
+          </g>
+          <path d={BODY} fill="none" stroke="#3A2C1C" stroke-opacity="0.55" stroke-width="1.5"></path>
+        </svg>
+        <div>
+          <h3>{SECTION.title}</h3>
+          <ul>
+            {SECTION.layers.map(([k, name, text]) => <li data-layer={k}><b>{name}</b> {text}</li>)}
+          </ul>
+        </div>
+      </div>
+    </figure>
+
+    <div class="bowph-info">
+      <div>
+        <div class="bowph-kicker">{c.kicker}</div>
+        <h2>{c.title}</h2>
+        <p class="bowph-sub">{c.sub}</p>
+      </div>
+
+      <div class="bowph-chips">
+        {c.parts.map((p, idx) => (
+          <button
+            type="button"
+            class={`bowph-chip ${idx === 0 ? 'active' : ''}`}
+            data-part-id={p.id}
+            aria-pressed={idx === 0 ? 'true' : 'false'}
+          >
+            <span class="n">{idx + 1}</span>{p.name}
+          </button>
+        ))}
+      </div>
+
+      <div class="bowph-detail" aria-live="polite">
+        {c.parts.map((p, idx) => (
+          <div class="bowph-desc" data-part-id={p.id} hidden={idx !== 0}>
+            <h3>{p.name}</h3>
+            {p.desc.map((para) => <p>{para}</p>)}
+          </div>
+        ))}
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const root = document.getElementById('bowphRoot');
+    if (root) {
+      const buttons = Array.from(root.querySelectorAll<HTMLElement>('.bowph-chip, .bowph-pin'));
+      const descs = Array.from(root.querySelectorAll<HTMLElement>('.bowph-desc'));
+
+      const select = (id: string) => {
+        for (const el of buttons) {
+          const on = el.dataset.partId === id;
+          el.classList.toggle('active', on);
+          el.setAttribute('aria-pressed', on ? 'true' : 'false');
+        }
+        for (const d of descs) d.hidden = d.dataset.partId !== id;
+        // telefonda parça adları yana kayar: seçili olan görünür kalsın (sayfa kaymaz)
+        const chip = root.querySelector<HTMLElement>('.bowph-chip.active');
+        const row = chip?.parentElement;
+        if (chip && row && row.scrollWidth > row.clientWidth) row.scrollTo({ left: chip.offsetLeft - row.offsetLeft - (row.clientWidth - chip.clientWidth) / 2, behavior: 'smooth' });
+      };
+
+      for (const el of buttons) {
+        el.addEventListener('click', () => select(el.dataset.partId || 'kabza'));
+      }
+    }
+  </script>
+</section>

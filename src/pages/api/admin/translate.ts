@@ -5,9 +5,13 @@ import { getDb } from '../../../db/database';
 import { slugifyForLang, translateWithTerminology } from '../../../lib/translator';
 import type { Lang } from '../../../i18n/translations';
 
+// Bölüm adları makine çevirisine bırakılmaz: listeler bu adlarla çalışıyor
+const PAIRS = [['Makaleler', 'Articles'], ['Haberler', 'News'], ['Videolar', 'Videos'], ['Fotoğraf Albümleri', 'Galleries'], ['Makale ve Video', 'Article and Video'], ['Kitaplar', 'Books'], ['Türk Geleneksel Okçuluğu', 'Articles']];
+const CATEGORY: Record<string, string> = Object.fromEntries([...PAIRS.map(([t, e]) => [t, e]), ...PAIRS.slice(0, 6).map(([t, e]) => [e, t])]);
+
 const schema = z.object({
   articleId: z.number().int().positive(),
-  targetLang: z.enum(['tr', 'en', 'hu', 'pl']),
+  targetLang: z.enum(['tr', 'en']),
 });
 
 export const POST: APIRoute = async ({ request, cookies }) => {
@@ -41,7 +45,7 @@ export const POST: APIRoute = async ({ request, cookies }) => {
   }
 
   // Check if a translation in targetLang already exists for this group_id
-  const existing = db.prepare(`SELECT id FROM articles WHERE group_id = ? AND lang = ? LIMIT 1`)
+  const existing = db.prepare(`SELECT id FROM articles WHERE group_id = ? AND lang = ? AND status != 'trash' LIMIT 1`)
     .get(src.group_id, targetLang) as { id: number } | undefined;
 
   if (existing) {
@@ -64,7 +68,7 @@ export const POST: APIRoute = async ({ request, cookies }) => {
     translateWithTerminology(src.subtitle || '', fromLang, targetLang),
     translateWithTerminology(src.tldr || '', fromLang, targetLang),
     translateWithTerminology(src.content_md || '', fromLang, targetLang),
-    translateWithTerminology(src.category || '', fromLang, targetLang),
+    Promise.resolve(CATEGORY[src.category] || (targetLang === 'en' ? 'Articles' : 'Makaleler')),
     translateWithTerminology(src.cover_caption || '', fromLang, targetLang),
   ]);
 
@@ -92,9 +96,9 @@ export const POST: APIRoute = async ({ request, cookies }) => {
     INSERT INTO articles (
       group_id, lang, slug, title, subtitle, tldr, content_md,
       margin_items_json, cover_image, cover_caption, category, tags_json,
-      author_id, focus_keyword, meta_title, meta_description, status,
+      author_id, coauthor_ids, author_display, focus_keyword, meta_title, meta_description, status,
       published_at, reading_time_min
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'draft', ?, ?)
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'draft', ?, ?)
   `).run(
     src.group_id,
     targetLang,
@@ -109,6 +113,8 @@ export const POST: APIRoute = async ({ request, cookies }) => {
     trCategory,
     src.tags_json || '[]',
     src.author_id || null,
+    src.coauthor_ids || '',
+    src.author_display || '',
     '',
     trTitle.slice(0, 60),
     trSubtitle.slice(0, 155),

@@ -1,9 +1,7 @@
 ---
-const accept = (Astro.request.headers.get('accept-language') || '').toLowerCase();
-let target = 'tr';
-if (accept.startsWith('hu')) target = 'hu';
-else if (accept.startsWith('pl')) target = 'pl';
-else if (accept.startsWith('en')) target = 'en';
+// Kök adres: Türkçe tarayıcılar Türkçe siteye, diğer dillerdeki tarayıcılar İngilizce siteye gider.
+const accept = (Astro.request.headers.get('accept-language') || '').toLowerCase().trim();
+const target = !accept || accept.startsWith('tr') ? 'tr' : 'en';
 
 return Astro.redirect(`/${target}/`, 302);
 ---

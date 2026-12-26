@@ -3,7 +3,7 @@ import '../styles/admin.css';
 
 interface Props {
   title: string;
-  active: 'dashboard' | 'articles' | 'authors' | 'glossary';
+  active: 'dashboard' | 'articles' | 'authors' | 'glossary' | 'account';
   username: string;
 }
 
@@ -15,6 +15,7 @@ const { title, active, username } = Astro.props;
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <link rel="icon" href="/favicon.ico" sizes="any" />
   <meta name="robots" content="noindex, nofollow" />
   <title>{title} — Tirendâz Yönetim</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -32,11 +33,11 @@ const { title, active, username } = Astro.props;
       <nav class="adm-nav" aria-label="Yönetim Menüsü">
         <a href="/yonetim/" class={active === 'dashboard' ? 'active' : ''}>
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 3v18h18"/><path d="m19 9-5 5-4-4-3 3"/></svg>
-          Trafik &amp; Özet
+          Özet
         </a>
         <a href="/yonetim/makaleler" class={active === 'articles' ? 'active' : ''}>
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>
-          Makaleler
+          Yazılar
         </a>
         <a href="/yonetim/yazarlar" class={active === 'authors' ? 'active' : ''}>
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
@@ -44,13 +45,13 @@ const { title, active, username } = Astro.props;
         </a>
         <a href="/yonetim/sozluk" class={active === 'glossary' ? 'active' : ''}>
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
-          Sözlük &amp; SEO
+          Sözlük
         </a>
       </nav>
 
       <div class="adm-right">
         <a href="/tr/" target="_blank" class="btn btn-sm">Siteyi Gör ↗</a>
-        <span class="adm-user-pill">{username}</span>
+        <a href="/yonetim/hesap" class={`adm-user-pill${active === 'account' ? ' on' : ''}`} title="Şifre, yöneticiler ve yedek">{username}</a>
         <form method="post" action="/yonetim/logout" style="margin:0;">
           <button type="submit" class="btn btn-sm">Çıkış</button>
         </form>

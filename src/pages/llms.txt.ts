@@ -8,7 +8,7 @@ export const GET: APIRoute = async () => {
   const trLatest = db.prepare(`
     SELECT slug, title, published_at, category
     FROM articles
-    WHERE lang = 'tr' AND status = 'published' AND category IN ('Makaleler', 'Türk Geleneksel Okçuluğu')
+    WHERE lang = 'tr' AND status = 'published' AND category IN ('Makaleler', 'Makale ve Video', 'Türk Geleneksel Okçuluğu')
     ORDER BY published_at DESC
     LIMIT 25
   `).all() as Array<any>;
@@ -16,7 +16,7 @@ export const GET: APIRoute = async () => {
   const enLatest = db.prepare(`
     SELECT slug, title, published_at, category
     FROM articles
-    WHERE lang = 'en' AND status = 'published' AND category = 'Articles'
+    WHERE lang = 'en' AND status = 'published' AND category IN ('Articles', 'Article and Video')
     ORDER BY published_at DESC
     LIMIT 20
   `).all() as Array<any>;
@@ -29,8 +29,6 @@ export const GET: APIRoute = async () => {
     '## Core Sections',
     `- Turkish Home: ${siteUrl}/tr/`,
     `- English Home: ${siteUrl}/en/`,
-    `- Hungarian Home: ${siteUrl}/hu/`,
-    `- Polish Home: ${siteUrl}/pl/`,
     `- About / Hakkımızda: ${siteUrl}/tr/hakkimizda`,
     `- Full Article Archive (by year): ${siteUrl}/tr/arama`,
     `- Videos: ${siteUrl}/tr/videolar`,

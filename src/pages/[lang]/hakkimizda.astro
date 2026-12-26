@@ -1,6 +1,5 @@
 ---
 import BaseLayout from '../../layouts/BaseLayout.astro';
-import { getDb } from '../../db/database';
 import { isValidLang, t, type Lang } from '../../i18n/translations';
 
 const langParam = Astro.params.lang;
@@ -9,14 +8,290 @@ if (!isValidLang(langParam)) {
 }
 const lang: Lang = langParam;
 
-const db = getDb();
-const authors = db.prepare(`SELECT * FROM authors ORDER BY id ASC`).all() as Array<any>;
+type Content = {
+  intro: string[];
+  areasTitle: string;
+  areasIntro: string;
+  areas: Array<{ title: string; text: string }>;
+  historyTitle: string;
+  history: string[];
+  goalTitle: string;
+  goal: string[];
+  timelineTitle: string;
+  timeline: Array<{ year: string; title: string; items: string[] }>;
+  ongoingTitle: string;
+  ongoing: string;
+  authorsLink: string;
+};
+
+const TR: Content = {
+  intro: [
+    '<strong>Tirendâz</strong>, geleneksel Türk okçuluğunun tarihî, kültürel ve teknik mirasını araştırmak, yeniden canlandırmak, yaşatmak ve gelecek nesillere aktarmak amacıyla bir araya gelen okçular tarafından kurulmuştur.',
+    'Kuruluşundan itibaren geleneksel Türk okçuluğunu yalnızca bir spor dalı olarak değil; tarih, kültür, zanaat, askerî gelenek ve düşünce dünyasıyla birlikte ele alan Tirendâz, bu köklü mirasın doğru kaynaklara dayalı biçimde araştırılması ve tanıtılması için çalışmalar yürütmektedir.',
+    'Tirendâz’ın temel yaklaşımı, teorik bilgiyle uygulamayı bir arada değerlendirmektir. Bu doğrultuda topluluğumuzun üyeleri geleneksel okçuluğu aktif olarak sürdürmekte; tarihî kaynakların incelenmesi, geleneksel yay ve okların üretimi, atış tekniklerinin araştırılması ve tarihî ekipmanların yeniden canlandırılması gibi farklı alanlarda çalışmalar gerçekleştirmektedir.',
+    'Yurt içi ve yurt dışındaki müsabakalara, festivallere ve kültürel organizasyonlara katılarak Türk geleneksel okçuluğunu uluslararası platformlarda tanıtan Tirendâz, aynı zamanda makaleler, seminerler, konferanslar, belgesel çalışmaları ve görsel içerikler aracılığıyla elde edilen bilgi ve deneyimi daha geniş kitlelerle paylaşmayı amaçlamaktadır.',
+  ],
+  areasTitle: 'Çalışma Alanlarımız',
+  areasIntro: 'Tirendâz’ın faaliyetleri, geleneksel Türk okçuluğunu farklı yönleriyle ele alan, birbirini tamamlayan çalışma alanlarından oluşmaktadır:',
+  areas: [
+    { title: 'Tarihî Araştırmalar ve Kaynak İncelemeleri', text: 'Türk ve Osmanlı okçuluk tarihine ilişkin yazılı kaynakların, tarihî belgelerin, okçuluk risalelerinin ve müze koleksiyonlarının incelenmesi; tarihî ekipman ve uygulamaların bilimsel yöntemlerle değerlendirilmesi.' },
+    { title: 'Geleneksel Ekipman ve Üretim Teknikleri', text: 'Türk ve Osmanlı yayları, okları, zihgîrler ve diğer okçuluk ekipmanlarının tarihî örnekler ve kaynaklar doğrultusunda araştırılması, üretim tekniklerinin yeniden canlandırılması ve uygulamalı çalışmalar gerçekleştirilmesi.' },
+    { title: 'Deneysel ve Teknik Çalışmalar', text: 'Geleneksel yay ve ok sistemlerinin performanslarının incelenmesi, atış tekniklerinin değerlendirilmesi, ekipman özelliklerinin ölçülmesi ve elde edilen verilerin bilimsel çalışmalarla ortaya konulması.' },
+    { title: 'Eğitim ve Uygulama', text: 'Geleneksel Türk okçuluğunun tarihî teknik ve ekipmanlarıyla öğretilmesi, yeni okçuların yetiştirilmesi ve geleneksel atış disiplinlerinin yaşatılması.' },
+    { title: 'Uluslararası Tanıtım ve İş Birlikleri', text: 'Yurt dışındaki geleneksel okçuluk toplulukları, araştırmacılar ve kültür kuruluşlarıyla bilgi alışverişinde bulunulması; uluslararası müsabaka, festival, seminer ve akademik organizasyonlara katılım sağlanması.' },
+    { title: 'Yayın ve Kültürel Tanıtım', text: 'Türk okçuluk ve savaş kültürü üzerine özgün makaleler hazırlanması, araştırma sonuçlarının yayımlanması, konferans ve seminerler düzenlenmesi ve görsel-işitsel içeriklerle kültürel mirasın tanıtılması.' },
+  ],
+  historyTitle: 'Çalışmalarımız ve Tarihçemiz',
+  history: [
+    'Tirendâz’ın çalışmaları, geleneksel Türk okçuluğunun Türkiye’de yeniden tanınmaya ve uygulanmaya başladığı döneme uzanmaktadır.',
+    '2000’li yılların başından itibaren yürütülen araştırmalar kapsamında eski Türkçe okçuluk risaleleri incelenmiş, tarihî kaynaklardan elde edilen bilgiler uygulamalı çalışmalarla değerlendirilmiş ve uluslararası geleneksel okçuluk topluluklarıyla ilişkiler kurulmuştur.',
+    'Bu dönemde gerçekleştirilen çalışmalar arasında Osmanlı okçuluğuna ilişkin yayınlar hazırlanması, müze koleksiyonlarının incelenmesi, geleneksel yay ve ok üretiminin yeniden canlandırılması, okçuluk eğitimlerinin başlatılması ve tarihî atış disiplinlerinin yeniden uygulanması önemli bir yer tutmaktadır.',
+    'Tirendâz Okçuları, 2006 yılından itibaren yurt içinde ve yurt dışında düzenlenen gösteri, festival ve müsabakalarda geleneksel Türk okçuluğunu temsil etmiş; Macaristan, Çek Cumhuriyeti, Güney Kore ve diğer ülkelerde gerçekleştirilen uluslararası organizasyonlara katılmıştır.',
+    'Akademik ve kültürel çalışmalar kapsamında çeşitli üniversitelerde, araştırma kurumlarında ve uluslararası organizasyonlarda sunumlar gerçekleştirilmiş; Türk okçuluk tarihi üzerine hazırlanan makaleler farklı dillerde yayımlanmıştır. Ayrıca televizyon programları, tarihî belgeseller ve müze çalışmaları aracılığıyla geleneksel okçuluk kültürünün daha geniş kitlelere ulaşmasına katkı sağlanmıştır.',
+    'Bu faaliyetler, geleneksel Türk okçuluğunun yalnızca sportif yönüyle değil, tarihî ve kültürel bütünlüğü içerisinde ele alınmasına yönelik çalışmaların da temelini oluşturmuştur.',
+  ],
+  goalTitle: 'Amacımız',
+  goal: [
+    'Tirendâz olarak amacımız, geleneksel Türk okçuluğuna ilişkin bilgi ve uygulamaların güvenilir tarihî kaynaklara dayanarak araştırılmasını, korunmasını ve geliştirilmesini sağlamaktır.',
+    'Geçmişten devraldığımız bu zengin mirası yalnızca hatırlamakla yetinmeyip araştırarak, uygulayarak ve paylaşarak yaşatmayı önemsiyoruz.',
+    'Tarihî bilgi ile uygulamalı deneyimi bir araya getiren çalışmalarımızı sürdürerek geleneksel Türk okçuluğunun ulusal ve uluslararası düzeyde tanınmasına katkıda bulunmayı hedefliyoruz.',
+  ],
+  timelineTitle: 'Tirendâz Tarihçesi',
+  timeline: [
+    { year: '2005', title: 'İlk Araştırmalar ve Kuruluş Çalışmaları', items: [
+      'Eski Türkçe okçuluk risalelerinin bulunması, okunması ve incelenmesi.',
+      'Harbiye Askerî Müze Koleksiyonu’ndaki okçuluk malzemelerinin incelenmesi için araştırma izni alınması ve ilk çalışmaların gerçekleştirilmesi.',
+      'Türk Edebiyat Vakfı’nda Osmanlı okçuluğu ve kompozit yay yapımı üzerine seminer düzenlenmesi.',
+      'Uluslararası geleneksel okçuluk topluluklarıyla iletişim ve bilgi alışverişinin başlatılması.',
+      'Tirendâz internet sitesinin Adnan Akgün tarafından kurulması.',
+    ] },
+    { year: '2006', title: 'Geleneksel Okçuluğun Yeniden Canlandırılması', items: [
+      'Cumhuriyet döneminin ilk geleneksel okçuluk takımının kurulması.',
+      'Sâdâbâd Şenlikleri’nde Osmanlı ve Selçuklu okçuluğunu tanıtan gösteriler düzenlenmesi.',
+      'Geleneksel ekipman ve tekniklerle okçuluk eğitimlerine başlanması.',
+      'Dr. Murat Özveri’nin <em>Okçuluk Hakkında Merak Ettiğiniz Her Şey</em> adlı kitabının yayımlanması.',
+      'Geleneksel okçuluk kültürünün medya ve yayınlar aracılığıyla tanıtılması.',
+    ] },
+    { year: '2007', title: 'Uluslararası Temsil', items: [
+      'Güney Kore’de düzenlenen I. Dünya Geleneksel Okçuluk Festivali’ne Türkiye adına katılım.',
+      'Macaristan Gödeny Kupa III geleneksel okçuluk müsabakasına katılım.',
+      'İngiltere’de yayımlanan <em>Bow International</em> dergisinde Türk okçuluğu üzerine makalelerin yayımlanması.',
+      'Geleneksel puta atış disiplininin uluslararası müsabakalarda tanıtılması.',
+    ] },
+    { year: '2008', title: 'Uluslararası İş Birlikleri ve Akademik Faaliyetler', items: [
+      'Dünya Geleneksel Okçuluk Birliği’nin (WTA) kuruluşuna katılım.',
+      'Dr. Murat Özveri’nin WTA başkan yardımcılığına oy birliğiyle seçilmesi.',
+      'Güney Kore’de düzenlenen II. Dünya Geleneksel Okçuluk Festivali’ne katılım ve akademik bildiri sunumu.',
+      'Bilkent Üniversitesi Askerî Tarih Atölyesi’nde Türk-Osmanlı okçuluğu üzerine sunum.',
+      'Çek Cumhuriyeti Vsetice Naadam ve Macaristan Gödeny Kupa IV organizasyonlarına katılım.',
+    ] },
+    { year: '2009', title: 'Üretim ve Deneysel Araştırmalar', items: [
+      'Türkiye’de sentetik malzemeden Türk-Osmanlı yayı replikasının üretilmesi ve test edilmesi.',
+      'Geleneksel yay ve okların performans ölçümlerine yönelik çalışmalar.',
+      'Yenikapı arkeolojik kazı alanında tarih öncesi yaylar ve avcılık üzerine sunumlar.',
+      'Geleneksel Türk okçuluğu üzerine akademik yayın ve görsel içeriklerin hazırlanması.',
+      'Geleneksel yay ve okların avcılıkta kullanımına yönelik saha çalışmaları.',
+    ] },
+    { year: '2010', title: 'Uluslararası Organizasyonlar ve Bilimsel Çalışmalar', items: [
+      'I. Kaz Dağları Geleneksel Okçuluk Müsabakaları’nın organize edilmesi.',
+      'İstanbul 2010 Avrupa Kültür Başkenti kapsamında hazırlanan Mimar Sinan belgesel-dramasına tarihî danışmanlık ve uygulamalı destek verilmesi.',
+      'Osmanlı menzil oklarının aerodinamik özellikleri üzerine İTÜ bünyesinde bilimsel çalışma yürütülmesi.',
+      'İstanbul Arkeoloji Müzesi zihgîr koleksiyonunun morfolojik sınıflandırmasının yapılması.',
+      'Topkapı Sarayı Müzesi Silah Seksiyonu’nun restorasyon çalışmalarına tarihî danışmanlık desteği verilmesi.',
+      'NTV Spor ve diğer televizyon programlarında geleneksel Türk okçuluğunun tanıtılması.',
+    ] },
+    { year: '2011', title: 'Akademik ve Kültürel Çalışmalar', items: [
+      'Macaristan Eger geleneksel okçuluk müsabakasına katılım.',
+      'Sâdâbâd Şenlikleri okçuluk müsabakaları ve gösterilerinin organize edilmesi.',
+      'Topkapı Sarayı Müzesi okçuluk koleksiyonu üzerinde morfolojik araştırmalar yapılması.',
+      'Harp Akademileri Komutanlığı Askerî Tarih Çalıştayı’na dört ayrı bildiriyle katılım.',
+      'Geleneksel Türk okçuluğu üzerine makalelerin ve akademik çalışmaların yayımlanması.',
+      '<em>Batıya Akan Nehir</em> belgeselinde Selçuklu okçuluğu ve Malazgirt Savaşı üzerine danışmanlık ve uygulamalı destek verilmesi.',
+      'Tarihî okçuluk ve savaş kültürünün televizyon, belgesel ve yayınlarla tanıtılması.',
+    ] },
+    { year: '2012', title: 'Eğitim ve Tanıtım Çalışmaları', items: [
+      'İTÜ, Fatih Üniversitesi ve İstanbul Şehir Üniversitesi’nde geleneksel Türk okçuluğu tanıtımı ve atış gösterileri.',
+      'Askerî Müze’de, liselerde ve şenliklerde okçuluk tanıtımları; Sâdâbâd etkinliklerinin sürdürülmesi.',
+      'Macaristan’da uluslararası etkinliğe katılım.',
+    ] },
+    { year: '2013', title: 'Okçular Tekkesi ve Yeni Merkezler', items: [
+      'Okmeydanı’ndaki tarihî Okçular Tekkesi’nin Kulaksız’da yeniden açılması ve ilk Fetih Kupası’nın düzenlenmesi.',
+      'İzmir’de Tirendâz topluluğunun kurulması.',
+      'Üç Tirendâz üyesinin tebliğlerinin yer aldığı <em>Savaş, Teknoloji ve Deneysel Çalışmalar</em> kitabının yayımlanması.',
+    ] },
+    { year: '2014–2016', title: 'Yarışmalar ve Okul Çalışmaları', items: [
+      'Fetih Kupası’nın yıllık gelenek haline gelmesi (2014’te 36 okçuyla ikinci, 2016’da dördüncü kupa).',
+      'İstanbul’daki liselerde ve Alanya Kültür ve Turizm Festivali’nde okçuluk tanıtımı.',
+      'Ruz-ı Hızır, Sâdâbâd ve Ruz-ı Kasım etkinliklerinin düzenli olarak yapılması.',
+    ] },
+    { year: '2017', title: 'Sergi ve Uluslararası Şampiyonalar', items: [
+      'Ruz-ı Hızır’da Arz-ı Tirendâz okçuluk ve sanat sergisinin açılması (7–28 Mayıs).',
+      'Polonya ve Macaristan’daki geleneksel okçuluk şampiyonalarına katılım.',
+    ] },
+    { year: '2018–2020', title: 'Teknik Videolar ve Yurt Dışı Buluşmalar', items: [
+      'Türk yayı ve av tanıtım videosu ile Türk atış tekniğinde çapa noktaları üzerine eğitim videoları.',
+      'Yunanistan Leptokaryes Uluslararası 3 Boyutlu Okçuluk Buluşması’na katılım.',
+    ] },
+    { year: '2021–2023', title: 'Okçuluk Diyalogları ve Yay Değerlendirmeleri', items: [
+      'Şimşek yaylarının değerlendirildiği çift dilli video serisinin hazırlanması.',
+      '<em>Okçuluk Diyalogları</em> serisinin sekiz bölümünün yayımlanması.',
+      'Hayvan paçasından Aşil tendonu çıkarma ve taş atan yaylar gibi geleneksel üretim ve teknoloji konularında videolar.',
+    ] },
+    { year: '2024–2025', title: 'Medyada ve Uluslararası Tanıtım', items: [
+      'Televizyon ve internet programlarında (Emrah Safa Gürkan’ın “101” programı, Samuraylar Kulübü) Türk okçuluğunun anlatılması.',
+      'Türkiye–Japonya diplomatik ilişkilerinin 100. yıl etkinlikleri kapsamında Türk ve Japon geleneksel okçuluğunun tanıtılması; Bodrum’da ortak tanıtım etkinliği.',
+      'Tirendâz Rûz-ı Kasım kutlamasının sürdürülmesi.',
+    ] },
+    { year: '2026', title: 'Bugün', items: [
+      'Bulgaristan’ın Kranevo kentinde Türk okçuluğu semineri.',
+      'Historical Archery European Championships ve Historical Park gibi uluslararası turnuvalara ve Bursa parkur yarışmalarına katılım; izlenimlerin makalelere dönüştürülmesi.',
+      'Mecrâ/Nâvek aleti ve ok uçuş analizi gibi yeni araştırma makalelerinin yayımlanması.',
+    ] },
+  ],
+  ongoingTitle: 'Çalışmalarımız Devam Ediyor',
+  ongoing: 'Tirendâz, geleneksel Türk okçuluğunun tarihî, kültürel ve teknik mirasını araştırmaya, uygulamaya ve ilkeli bir şekilde tanıtmaya yönelik çalışmalarını sürdürmektedir.',
+  authorsLink: 'Yazarlarımızı tanıyın →',
+};
+
+const EN: Content = {
+  intro: [
+    '<strong>Tirendâz</strong> was founded by archers who came together to research, revive, sustain and pass on to future generations the historical, cultural and technical heritage of traditional Turkish archery.',
+    'Since its foundation, Tirendâz has approached traditional Turkish archery not merely as a sport but together with its history, culture, craftsmanship, military tradition and world of thought, and works to research and present this deep-rooted heritage on the basis of reliable sources.',
+    'The core approach of Tirendâz is to combine theoretical knowledge with practice. Our members actively practise traditional archery and work in fields such as the study of historical sources, the making of traditional bows and arrows, the research of shooting techniques and the revival of historical equipment.',
+    'Tirendâz promotes traditional Turkish archery on international platforms by taking part in competitions, festivals and cultural events at home and abroad, and aims to share its knowledge and experience with a wider audience through articles, seminars, conferences, documentaries and visual content.',
+  ],
+  areasTitle: 'Our Fields of Work',
+  areasIntro: 'The activities of Tirendâz consist of complementary fields that address traditional Turkish archery from different angles:',
+  areas: [
+    { title: 'Historical Research and Source Studies', text: 'Studying written sources, historical documents, archery treatises and museum collections on Turkish and Ottoman archery, and evaluating historical equipment and practices with scientific methods.' },
+    { title: 'Traditional Equipment and Craft Techniques', text: 'Researching Turkish and Ottoman bows, arrows, thumb rings and other archery equipment in the light of historical examples and sources, reviving their manufacturing techniques and carrying out practical work.' },
+    { title: 'Experimental and Technical Studies', text: 'Examining the performance of traditional bow and arrow systems, evaluating shooting techniques, measuring equipment properties and presenting the results in scientific studies.' },
+    { title: 'Training and Practice', text: 'Teaching traditional Turkish archery with its historical techniques and equipment, training new archers and keeping the traditional shooting disciplines alive.' },
+    { title: 'International Promotion and Cooperation', text: 'Exchanging knowledge with traditional archery communities, researchers and cultural institutions abroad, and taking part in international competitions, festivals, seminars and academic events.' },
+    { title: 'Publications and Cultural Promotion', text: 'Writing original articles on Turkish archery and military culture, publishing research results, organising conferences and seminars, and promoting this cultural heritage through audiovisual content.' },
+  ],
+  historyTitle: 'Our Work and History',
+  history: [
+    'The work of Tirendâz goes back to the period when traditional Turkish archery began to be rediscovered and practised again in Turkey.',
+    'From the early 2000s, old Turkish archery treatises were studied, information from historical sources was tested in practice, and relations were established with international traditional archery communities.',
+    'Important parts of this work included preparing publications on Ottoman archery, studying museum collections, reviving the making of traditional bows and arrows, starting archery training and re-establishing historical shooting disciplines.',
+    'Since 2006 the Tirendâz Archers have represented traditional Turkish archery at demonstrations, festivals and competitions in Turkey and abroad, including international events in Hungary, the Czech Republic and South Korea.',
+    'Presentations have been given at universities, research institutions and international events, and articles on the history of Turkish archery have been published in several languages. Television programmes, historical documentaries and museum projects have also helped bring traditional archery culture to a wider audience.',
+    'These activities laid the foundation for approaching traditional Turkish archery not only as a sport but in its full historical and cultural context.',
+  ],
+  goalTitle: 'Our Aim',
+  goal: [
+    'Our aim is to ensure that knowledge and practice of traditional Turkish archery are researched, preserved and developed on the basis of reliable historical sources.',
+    'We do not wish merely to remember this rich heritage, but to keep it alive by researching, practising and sharing it.',
+    'By continuing work that brings together historical knowledge and practical experience, we aim to contribute to the recognition of traditional Turkish archery at national and international level.',
+  ],
+  timelineTitle: 'Tirendâz Timeline',
+  timeline: [
+    { year: '2005', title: 'First Research and Foundation', items: [
+      'Finding, reading and studying old Turkish archery treatises.',
+      'Obtaining research permission and starting work on the archery items of the Harbiye Military Museum collection.',
+      'A seminar on Ottoman archery and composite bow making at the Turkish Literature Foundation.',
+      'Starting communication and exchange with international traditional archery communities.',
+      'The Tirendâz website is set up by Adnan Akgün.',
+    ] },
+    { year: '2006', title: 'Reviving Traditional Archery', items: [
+      'The first traditional archery team of the Republican era is formed.',
+      'Demonstrations of Ottoman and Seljuk archery at the Sâdâbâd Festival.',
+      'Training with traditional equipment and techniques begins.',
+      'Dr. Murat Özveri’s book <em>Okçuluk Hakkında Merak Ettiğiniz Her Şey</em> is published.',
+      'Promoting traditional archery culture through the media and publications.',
+    ] },
+    { year: '2007', title: 'International Representation', items: [
+      'Representing Turkey at the 1st World Traditional Archery Festival in South Korea.',
+      'Taking part in the Gödeny Cup III traditional archery competition in Hungary.',
+      'Articles on Turkish archery published in the British magazine <em>Bow International</em>.',
+      'Introducing traditional puta (clout) shooting at international competitions.',
+    ] },
+    { year: '2008', title: 'International Cooperation and Academic Work', items: [
+      'Taking part in the foundation of the World Traditional Archery Organization (WTA).',
+      'Dr. Murat Özveri is unanimously elected Vice President of the WTA.',
+      'Participation and an academic paper at the 2nd World Traditional Archery Festival in South Korea.',
+      'A presentation on Turkish-Ottoman archery at the Bilkent University Military History Workshop.',
+      'Taking part in Vsetice Naadam (Czech Republic) and the Gödeny Cup IV (Hungary).',
+    ] },
+    { year: '2009', title: 'Craft and Experimental Research', items: [
+      'A synthetic replica of a Turkish-Ottoman bow is made and tested in Turkey.',
+      'Studies on measuring the performance of traditional bows and arrows.',
+      'Presentations on prehistoric bows and hunting at the Yenikapı excavation site.',
+      'Preparing academic publications and visual content on traditional Turkish archery.',
+      'Field studies on hunting with traditional bows and arrows.',
+    ] },
+    { year: '2010', title: 'International Events and Scientific Studies', items: [
+      'Organising the 1st Kaz Mountains Traditional Archery Competition.',
+      'Historical consultancy and practical support for the Mimar Sinan docudrama of Istanbul 2010 European Capital of Culture.',
+      'A scientific study at Istanbul Technical University on the aerodynamics of Ottoman flight arrows.',
+      'Morphological classification of the thumb-ring collection of the Istanbul Archaeology Museums.',
+      'Historical consultancy for the restoration of the Arms Section of the Topkapı Palace Museum.',
+      'Promoting traditional Turkish archery on NTV Spor and other television programmes.',
+    ] },
+    { year: '2011', title: 'Academic and Cultural Work', items: [
+      'Taking part in the traditional archery competition in Eger, Hungary.',
+      'Organising the archery competitions and demonstrations of the Sâdâbâd Festival.',
+      'Morphological research on the archery collection of the Topkapı Palace Museum.',
+      'Four papers presented at the Military History Workshop of the War Academies Command.',
+      'Publishing articles and academic studies on traditional Turkish archery.',
+      'Consultancy and practical support on Seljuk archery and the Battle of Manzikert for the documentary <em>Batıya Akan Nehir</em>.',
+      'Promoting historical archery and military culture through television, documentaries and publications.',
+    ] },
+    { year: '2012', title: 'Education and Outreach', items: [
+      'Introductions to traditional Turkish archery and shooting demonstrations at ITU, Fatih University and Istanbul Şehir University.',
+      'Archery presentations at the Military Museum, in high schools and at festivals; continuing the Sâdâbâd events.',
+      'Taking part in an international event in Hungary.',
+    ] },
+    { year: '2013', title: 'The Archers’ Lodge and New Centres', items: [
+      'Reopening of the historic Archers’ Lodge (Okçular Tekkesi) of Okmeydanı at Kulaksız, and the first Conquest Cup.',
+      'Founding of the Tirendâz community in İzmir.',
+      'Publication of the book <em>War, Technology and Experimental Studies</em>, which includes papers by three Tirendâz members.',
+    ] },
+    { year: '2014–2016', title: 'Competitions and School Programmes', items: [
+      'The Conquest Cup becoming an annual tradition (second cup in 2014 with 36 archers, fourth in 2016).',
+      'Archery presentations in Istanbul high schools and at the Alanya Culture and Tourism Festival.',
+      'Regular Ruz-ı Hızır, Sâdâbâd and Ruz-ı Kasım events.',
+    ] },
+    { year: '2017', title: 'Exhibition and International Championships', items: [
+      'Opening of the archery and art exhibition “Ruz-ı Hızır’da Arz-ı Tirendâz” (7–28 May).',
+      'Taking part in traditional archery championships in Poland and Hungary.',
+    ] },
+    { year: '2018–2020', title: 'Technical Videos and Meetings Abroad', items: [
+      'A Turkish bow and hunting introduction video, and instructional videos on anchor points in Turkish shooting technique.',
+      'Taking part in the International 3D Archery Meeting at Leptokaryes, Greece.',
+    ] },
+    { year: '2021–2023', title: 'Archery Dialogues and Bow Evaluations', items: [
+      'A bilingual video series evaluating “şimşek” bows.',
+      'Publication of eight episodes of the <em>Archery Dialogues</em> series.',
+      'Videos on traditional craft and technology, such as extracting Achilles tendon from animal legs and stone-throwing bows.',
+    ] },
+    { year: '2024–2025', title: 'Media and International Outreach', items: [
+      'Presenting Turkish archery on television and online programmes (Emrah Safa Gürkan’s “101”, Samuraylar Kulübü).',
+      'Introducing Turkish and Japanese traditional archery within the events marking 100 years of Türkiye–Japan diplomatic relations, including a joint event in Bodrum.',
+      'Continuing the Tirendâz Rûz-ı Kasım celebration.',
+    ] },
+    { year: '2026', title: 'Today', items: [
+      'A Turkish archery seminar in Kranevo, Bulgaria.',
+      'Taking part in international tournaments such as the Historical Archery European Championships and Historical Park, and in Bursa course competitions, and turning impressions into articles.',
+      'New research articles such as the Mecrâ/Nâvek device and arrow flight analysis.',
+    ] },
+  ],
+  ongoingTitle: 'Our Work Continues',
+  ongoing: 'Tirendâz continues its work to research, practise and promote, in a principled way, the historical, cultural and technical heritage of traditional Turkish archery.',
+  authorsLink: 'Meet our authors →',
+};
+
+const c: Content = lang === 'tr' ? TR : EN;
+const FACTS = lang === 'tr'
+  ? [{ big: '2004', small: 'yılından beri' }, { big: '250+', small: 'içerik' }, { big: 'TR · EN', small: 'çift dilli yayın' }]
+  : [{ big: '2004', small: 'since' }, { big: '250+', small: 'pieces of content' }, { big: 'TR · EN', small: 'bilingual' }];
 ---
 
 <BaseLayout
   lang={lang}
   title={`${t(lang, 'aboutTitle')} — Tirendâz`}
-  description={t(lang, 'heroSubtitle')}
+  description={c.intro[0].replace(/<[^>]+>/g, '')}
   canonicalPath={`/${lang}/hakkimizda`}
   alternateLinks={{
     tr: '/tr/hakkimizda',
@@ -27,124 +302,140 @@ const authors = db.prepare(`SELECT * FROM authors ORDER BY id ASC`).all() as Arr
   activeNav="about"
 >
   <style>
+    .about-page { max-width: 1080px; margin: 0 auto; padding: 28px 24px 36px; }
     .about-hero {
-      max-width: var(--container-max);
-      margin: 0 auto;
-      padding: 44px 28px 36px;
-      border-bottom: 1px solid var(--border);
-      display: grid;
-      grid-template-columns: 1.25fr 0.75fr;
-      gap: 44px;
-      align-items: center;
+      position: relative; overflow: hidden; display: flex; align-items: center; justify-content: space-between; gap: 32px;
+      margin: 0 0 20px; padding: 24px 32px; border-radius: 18px; color: #f3f1ea;
+      background:
+        radial-gradient(circle at 85% 30%, rgba(201,162,39,.18), transparent 45%),
+        linear-gradient(135deg, #7E2226 0%, #4A181D 60%, #2A0F14 100%);
     }
-    .about-hero h1 {
-      font-family: var(--font-serif);
-      font-size: clamp(32px, 3.6vw, 44px);
-      margin: 0 0 16px;
-      color: var(--ink);
+    .about-hero::before, .about-hero::after { content: ''; position: absolute; border-radius: 50%; border: 2px solid rgba(201,162,39,.25); pointer-events: none; }
+    .about-hero::before { width: 420px; height: 420px; right: -120px; top: -150px; }
+    .about-hero::after { width: 260px; height: 260px; right: -40px; top: -70px; border-color: rgba(201,162,39,.16); }
+    .about-hero-text { position: relative; z-index: 1; max-width: 700px; }
+    .about-eyebrow { display: inline-flex; align-items: center; gap: 10px; font-family: var(--font-serif); font-size: 18px; font-weight: 700; color: #e6c14a; }
+    .about-eyebrow::after { content: ''; width: 46px; height: 2px; background: linear-gradient(90deg, #e6c14a, transparent); }
+    .about-page .about-hero h1 { font-family: var(--font-serif); font-size: clamp(25px, 2.4vw, 31px); margin: 6px 0 12px; color: #fff; }
+    .about-page .about-hero p { font-size: 16px; line-height: 1.5; color: #e4e1d6; margin: 0 0 14px; }
+    .about-hero p :global(strong) { color: #fff; }
+    .about-facts { display: flex; gap: 12px; flex-wrap: wrap; }
+    .about-fact { padding: 10px 16px; border-radius: 12px; background: rgba(255,255,255,.07); border: 1px solid rgba(255,255,255,.16); font-family: var(--font-ui); }
+    .about-fact strong { display: block; font-size: 20px; color: #e6c14a; }
+    .about-fact span { font-size: 12.5px; color: #cfcab9; }
+    .about-hero-logo {
+      position: relative; z-index: 1; flex: none; width: 140px; height: 140px; border-radius: 50%;
+      display: flex; align-items: center; justify-content: center;
+      background: rgba(0,0,0,.3); border: 2px solid rgba(201,162,39,.55); box-shadow: 0 0 0 9px rgba(201,162,39,.1);
     }
-    .about-hero p {
-      font-size: 18px;
-      line-height: 1.75;
-      color: var(--ink-muted);
-      margin: 0 0 16px;
+    .about-hero-logo img { width: 78%; height: 78%; object-fit: contain; }
+    .about-intro { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(240px, 1fr); gap: 28px; align-items: start; }
+    .about-quote {
+      position: relative; margin: 0; padding: 20px 20px 14px; border-radius: 14px;
+      background: var(--surface); border: 1px solid var(--border); border-top: 3px solid #c9a227;
     }
-    .about-stats {
-      display: grid;
-      grid-template-columns: 1fr 1fr;
-      gap: 14px;
-      font-family: var(--font-ui);
+    .about-quote .q-mark { position: absolute; top: -6px; left: 16px; font-family: var(--font-serif); font-size: 64px; line-height: 1; color: #c9a227; }
+    .about-page .about-quote p { font-family: var(--font-serif); font-style: italic; font-size: 17px; line-height: 1.45; margin: 8px 0 8px; }
+    .about-quote cite { font-family: var(--font-ui); font-style: normal; font-size: 13px; font-weight: 600; color: var(--accent); }
+    @media (max-width: 820px) {
+      .about-hero { flex-direction: column-reverse; align-items: flex-start; padding: 30px 22px; }
+      .about-hero-logo { width: 120px; height: 120px; }
+      .about-intro { grid-template-columns: 1fr; }
     }
-    .about-stat {
-      background: var(--surface);
-      border: 1px solid var(--border);
-      border-radius: var(--radius);
-      padding: 20px;
-    }
-    .about-stat strong {
-      display: block;
-      font-size: 26px;
-      color: var(--accent);
-      margin-bottom: 4px;
-    }
-    .about-stat span { font-size: 13px; color: var(--ink-muted); }
 
-    .team-grid {
-      display: grid;
-      grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
-      gap: 24px;
-      margin-top: 24px;
+    .about-page h1 { font-family: var(--font-serif); font-size: clamp(32px, 3.6vw, 44px); margin: 0 0 14px; color: var(--ink); }
+    .about-page h2 {
+      font-family: var(--font-serif); font-size: 23px; color: var(--accent);
+      margin: 20px 0 8px; padding-top: 14px; border-top: 1px solid var(--border);
     }
-    .team-card {
-      background: var(--surface);
-      border: 1px solid var(--border);
-      border-radius: var(--radius);
-      padding: 20px;
-      display: flex;
-      gap: 16px;
-      align-items: flex-start;
+    .about-page p { font-size: 16.5px; line-height: 1.55; color: var(--ink); margin: 0 0 8px; }
+    .about-lead p:first-child { font-size: 17.5px; }
+    .areas { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 14px; margin-top: 12px; }
+    .area {
+      background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius);
+      padding: 16px 18px; border-top: 3px solid var(--accent-2);
     }
-    .team-card img {
-      width: 68px;
-      height: 68px;
-      border-radius: 50%;
-      object-fit: cover;
-      border: 1px solid var(--border);
-      flex-shrink: 0;
+    .area h3 { font-family: var(--font-serif); font-size: 17.5px; margin: 0 0 5px; color: var(--ink); }
+    .area p { font-size: 15px; line-height: 1.6; color: var(--ink-muted); margin: 0; }
+    .timeline { position: relative; margin: 20px 0 0; padding-left: 28px; border-left: 2px solid var(--border); }
+    .tl-item { position: relative; margin: 0 0 18px; }
+    .tl-item::before {
+      content: ''; position: absolute; left: -36px; top: 6px; width: 14px; height: 14px; border-radius: 50%;
+      background: var(--accent); border: 3px solid var(--bg, #fff);
     }
-    .team-card h3 {
-      font-family: var(--font-serif);
-      font-size: 20px;
-      margin: 0 0 4px;
-    }
-    .team-card h3 a { color: var(--ink); text-decoration: none; }
-    .team-card h3 a:hover { color: var(--accent); }
-    .team-card p { font-size: 14px; line-height: 1.55; color: var(--ink-muted); margin: 8px 0 0; }
-
-    @media (max-width: 860px) {
-      .about-hero { grid-template-columns: 1fr; padding: 28px 16px; }
+    .tl-year { font-family: var(--font-ui); font-weight: 700; font-size: 15px; color: var(--accent-2); letter-spacing: .03em; }
+    .tl-item h3 { font-family: var(--font-serif); font-size: 18.5px; margin: 2px 0 6px; }
+    .tl-item ul { margin: 0; padding-left: 20px; }
+    .tl-item li { font-size: 16px; line-height: 1.6; color: var(--ink-muted); margin: 0 0 2px; }
+    .ongoing { background: var(--surface); border-left: 3px solid var(--accent); padding: 14px 18px; border-radius: var(--radius); margin-top: 12px; }
+    .ongoing h3 { font-family: var(--font-serif); font-size: 18.5px; margin: 0 0 8px; }
+    .ongoing p { margin: 0; font-size: 16px; }
+    .authors-link {
+      display: inline-block; margin-top: 28px; font-family: var(--font-ui); font-weight: 600; font-size: 15px;
+      padding: 10px 18px; border-radius: 8px; background: var(--accent); color: #fff; text-decoration: none;
     }
   </style>
 
-  <section class="about-hero">
-    <div>
-      <h1>{t(lang, 'aboutTitle')}</h1>
-      <p>{t(lang, 'heroSubtitle')}</p>
-      <p>{t(lang, 'aboutP2')}</p>
-    </div>
-    <div class="about-stats">
-      <div class="about-stat">
-        <strong>2004’ten beri</strong>
-        <span>Kesintisiz saha ve kaynak araştırması</span>
+  <main class="about-page">
+    <section class="about-hero">
+      <div class="about-hero-text">
+        <div class="about-eyebrow">Tirendâz</div>
+        <h1>{t(lang, 'aboutTitle')}</h1>
+        <p set:html={c.intro[0]} />
+        <div class="about-facts">
+          {FACTS.map((f) => (
+            <div class="about-fact"><strong>{f.big}</strong><span>{f.small}</span></div>
+          ))}
+        </div>
       </div>
-      <div class="about-stat">
-        <strong>350+</strong>
-        <span>Arşiv sayfası ve özgün makale</span>
+      <div class="about-hero-logo">
+        <img src="/images/tirendaz-logo.png" alt="Tirendâz" />
       </div>
-      <div class="about-stat">
-        <strong>4 Dil</strong>
-        <span>Türkçe · English · Magyar · Polski</span>
-      </div>
-      <div class="about-stat">
-        <strong>APA 7 + PDF</strong>
-        <span>Akademik kaynak &amp; indirilebilir arşiv</span>
-      </div>
-    </div>
-  </section>
+    </section>
 
-  <section class="wide-container">
-    <h2 style="font-family:var(--font-serif); font-size:28px; margin:0 0 8px;">{t(lang, 'navAuthors')}</h2>
-    <div class="team-grid">
-      {authors.map((a) => (
-        <div class="team-card">
-          <img src={a.avatar_url || 'https://www.tirendaz.com/img/tirendaz_logo.png'} alt={a.name} />
-          <div>
-            <h3><a href={`/${lang}/yazarlar/${a.slug}`}>{a.name}</a></h3>
-            <div style="font-family:var(--font-ui); font-size:12px; color:var(--accent-2); font-weight:600;">{a.affiliation}</div>
-            <p>{a[`bio_${lang}`] || a.bio_tr || a.bio_en}</p>
-          </div>
+    <div class="about-intro">
+      <div class="about-intro-text">
+        {c.intro.slice(1).map((p) => <p set:html={p} />)}
+      </div>
+      <blockquote class="about-quote">
+        <span class="q-mark" aria-hidden="true">“</span>
+        <p>{c.goal[1]}</p>
+        <cite>— Tirendâz</cite>
+      </blockquote>
+    </div>
+
+    <h2>{c.areasTitle}</h2>
+    <p>{c.areasIntro}</p>
+    <div class="areas">
+      {c.areas.map((a) => (
+        <div class="area">
+          <h3>{a.title}</h3>
+          <p>{a.text}</p>
         </div>
       ))}
     </div>
-  </section>
+
+    <h2>{c.historyTitle}</h2>
+    {c.history.map((p) => <p>{p}</p>)}
+
+    <h2>{c.goalTitle}</h2>
+    {c.goal.map((p) => <p>{p}</p>)}
+
+    <h2>{c.timelineTitle}</h2>
+    <div class="timeline">
+      {c.timeline.map((y) => (
+        <div class="tl-item">
+          <div class="tl-year">{y.year}</div>
+          <h3>{y.title}</h3>
+          <ul>{y.items.map((i) => <li set:html={i} />)}</ul>
+        </div>
+      ))}
+    </div>
+    <div class="ongoing">
+      <h3>{c.ongoingTitle}</h3>
+      <p>{c.ongoing}</p>
+    </div>
+
+    <a class="authors-link" href={`/${lang}/yazarlar`}>{c.authorsLink}</a>
+  </main>
 </BaseLayout>

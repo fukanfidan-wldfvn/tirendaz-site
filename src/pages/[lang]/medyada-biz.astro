@@ -1,0 +1,235 @@
+---
+import BaseLayout from '../../layouts/BaseLayout.astro';
+import { getDb } from '../../db/database';
+import { isValidLang, t, type Lang } from '../../i18n/translations';
+
+const langParam = Astro.params.lang;
+if (!isValidLang(langParam)) return Astro.redirect('/tr/medyada-biz', 302);
+const lang: Lang = langParam;
+const tr = lang === 'tr';
+
+// Yeni program eklemek için ilgili listeye bir satır eklemek yeterli.
+//  id / slug : sitedeki yazı (eski sayfa numarası ya da adresi) — kapak fotoğrafı da oradan gelir
+//  yt        : YouTube videosu; varsa tıklanınca sayfadan ayrılmadan oynar
+//  v         : izlenme sayısı (Aralık 2026'da bakıldı, aşağı yuvarlandı)
+type Item = { ch: string; y: number; t: string; te?: string; d: string; de: string; id?: number; slug?: string; yt?: string; v?: string; ve?: string; dm?: boolean; foto?: boolean }; // foto: kapak YouTube'dan değil yazıdan gelsin
+
+const FEATURED: Item = {
+  ch: 'OMNIBUS', y: 2024, yt: 'M2kAv5YL9iw', slug: 'murat-ozveri-emrah-safa-gurkan-101-turk-okculugu', v: '116 bin+', ve: '116K+',
+  t: 'Emrah Safa Gürkan ile “101+”: Türk Okçuluğu', te: '“101+” with Emrah Safa Gürkan: Turkish Archery',
+  d: 'Tarihçi Emrah Safa Gürkan’ın konuğu Dr. Murat Özveri. Bozkır okçuluğundan kompozit yaya, at üstünde atıştan Osmanlı’da spor okçuluğuna uzanan bir saatlik sohbet.',
+  de: 'Historian Emrah Safa Gürkan hosts Dr. Murat Özveri for an hour on steppe archery, the composite bow, mounted shooting and Ottoman sport archery (in Turkish).',
+};
+
+const TV: Item[] = [
+  { ch: 'HaberTürk', y: 2013, id: 1968, t: 'Tarihin Arka Odası', d: 'Murat Bardakçı, Prof. Dr. Nurhan Atasoy ve Doç. Dr. Erhan Afyoncu’nun sunduğu program, Askerî Müze’den canlı yayında Tirendâz okçularını ağırladı.', de: 'Presented by Murat Bardakçı, Nurhan Atasoy and Erhan Afyoncu, the show hosted Tirendâz archers live from the Military Museum.' },
+  { ch: 'TRT 1', y: 2017, id: 2650, yt: 'QToiIEdoUbI', foto: true, t: 'Pelin Çift’le Gündem Ötesi', d: 'Dr. Murat Özveri canlı yayında geleneksel okçuluğu anlattı; Harun Deniz ve İrem Deniz stüdyoda ok attı.', de: 'Dr. Murat Özveri discussed traditional archery live, while Harun Deniz and İrem Deniz shot in the studio.' },
+  { ch: 'Samuraylar Kulübü', y: 2024, yt: 'BprQ-woI23c', slug: 'murat-ozveri-samuraylar-kulubu-geleneksel-turk-okculugu', t: 'Modern Samuray Sohbetleri', d: 'Erdal Küçükyalçın ile Osmanlı ve Selçuklu okçuluğu, Tatar yayları üzerine bir saatlik sohbet.', de: 'An hour with Erdal Küçükyalçın on Ottoman and Seljuk archery and Tatar bows (in Turkish).' },
+  { ch: 'HaberTürk', y: 2013, id: 1939, t: 'Öteki Gündem', d: 'Pelin Çift’in sunduğu canlı yayında okçuluk ve Osmanlı ordusunun ünlü Deliler birliği konuşuldu.', de: 'A live broadcast presented by Pelin Çift on archery and the famous Deli troops of the Ottoman army.' },
+  { ch: 'NTV', y: 2011, id: 1463, dm: true, t: 'Tarih Konuşmaları: Yeniçeriler ve Türk Okçuluğu', te: 'Tarih Konuşmaları: Janissaries and Turkish Archery', d: 'Ahmet Yeşiltepe’nin programında Dr. Murat Özveri, tarihçiler Necdet Sakaoğlu ve Burak Çetintaş ile birlikteydi.', de: 'Dr. Murat Özveri joined historians Necdet Sakaoğlu and Burak Çetintaş on Ahmet Yeşiltepe’s programme.' },
+  { ch: 'TRT Okul', y: 2012, id: 1742, dm: true, t: 'Nisyâna Vedâ: Türk Okçuluğu Tarihi', te: 'Nisyâna Vedâ: A History of Turkish Archery', d: 'Dr. Günhan Börekçi’nin sunduğu programın 16. bölümünde konuklar Dr. Murat Özveri ve Av. Cem Özcan’dı.', de: 'Episode 16 of Dr. Günhan Börekçi’s history programme, with Dr. Murat Özveri and Cem Özcan.' },
+  { ch: 'Ulusal Kanal', y: 2015, id: 2263, yt: 'nrD2CpXmisU', t: 'Zaman Treni: Okçuluğun Tarihi', te: 'Zaman Treni: The History of Archery', d: 'Doç. Dr. Özlem Kumrular’ın konuğu Dr. Murat Özveri okçuluğun tarihini anlattı ve stüdyoda atış yaptı.', de: 'Dr. Murat Özveri talked to Özlem Kumrular about the history of archery and shot in the studio.' },
+  { ch: 'NTV Spor', y: 2010, id: 839, yt: 'WoP5TUmHA8I', v: '21 bin+', ve: '21K+', t: 'Spor Aşkı', d: 'Murat Özveri, Adnan Akgün ve Mehmet Gölhan atış tekniklerini stüdyoda, geleneksel puta hedefinde gösterdi.', de: 'Murat Özveri, Adnan Akgün and Mehmet Gölhan demonstrated shooting techniques on a traditional puta target.' },
+  { ch: 'Yaban TV', y: 2012, id: 1487, yt: '2xJ5AYeb_iY', v: '14 bin+', ve: '14K+', t: 'Yaban Aktüel: Tirendâz Antrenmanı', te: 'Yaban Aktüel: Training with Tirendâz', d: 'Yaşar Burak Uslu ve ekibi antrenmanımıza konuk oldu; eğitim programımızı ve seminerlerimizi görüntüledi.', de: 'Yaşar Burak Uslu and his crew visited our practice and filmed our training programme and seminars.' },
+  { ch: 'Skytürk', y: 2011, id: 1208, yt: '3ED2XRIiakM', t: 'Tarihe Yolculuk: Osmanlı’da Okçuluk', te: 'Tarihe Yolculuk: Archery in the Ottoman Era', d: 'Selda Külcü ve Dr. Murat Özveri’nin katıldığı, yaklaşık iki saatlik canlı yayın.', de: 'A live broadcast of about two hours with Selda Külcü and Dr. Murat Özveri.' },
+  { ch: 'Yaban TV', y: 2011, id: 1465, dm: true, t: 'Avcının Tarihi, 12. Bölüm', te: 'Avcının Tarihi, Episode 12', d: 'Türklerin tarih boyunca kullandığı silahlar, Kayıhan Horoz ve Dr. Murat Özveri ile konuşuldu.', de: 'The weapons used by the Turks throughout history, with Kayıhan Horoz and Dr. Murat Özveri.' },
+  { ch: 'Yaban TV', y: 2011, id: 992, dm: true, t: 'Avcının Tarihi: Eski Türklerde Ok-Yayla Avcılık', te: 'Avcının Tarihi: Bowhunting among the Early Turks', d: 'İslâm öncesi Türklerde avcılık kültürü, “ilk av” törenleri ve Türk-Asya atış tekniği.', de: 'Hunting culture among the pre-Islamic Turks, “first hunt” rites and Turkic-Asian shooting technique.' },
+  { ch: 'Yaban TV', y: 2011, id: 1164, dm: true, t: 'Avcının Tarihi, 10. Bölüm', te: 'Avcının Tarihi, Episode 10', d: 'Selçuklular ve Beylikler döneminde Anadolu’da okçuluk.', de: 'Archery in Anatolia under the Seljuks and the Beyliks.' },
+];
+
+const WEB: Item[] = [
+  { ch: 'The Archer & The Bowman', y: 2022, yt: '_GbbLawP8Go', t: '48. Bölüm: Murat Özveri', te: 'Episode 48 with Murat Özveri', d: 'Armin Hirmer’in uluslararası okçuluk yayınında Türk okçuluğu (İngilizce).', de: 'Turkish archery on Armin Hirmer’s international archery broadcast (in English).' },
+  { ch: 'Archery for All', y: 2020, yt: 'z3u2yXF-ma4', t: 'Ask an Archer: Murat Özveri', d: 'Kemankeşlik, okmeydanları ve kabza alma törenleri üzerine İngiltere’den bir söyleşi (İngilizce).', de: 'A talk from the UK on kemankeş archers, archery fields and graduation ceremonies (in English).' },
+  { ch: 'Türkpusat TV', y: 2021, yt: 'dn0c0EYO46w', t: 'Türk Okçuluğunda Talim Aşamaları ve Atış', te: 'Training Stages and Shooting in Turkish Archery', d: 'Dr. Murat Özveri geleneksel eğitimin aşamalarını anlatıyor.', de: 'Dr. Murat Özveri explains the stages of traditional training (in Turkish).' },
+  { ch: 'Türkpusat TV', y: 2020, yt: 'sAVBsS6wHxM', t: 'Türk Okçuluğu Serüveni ve Eğitim Disiplini', te: 'The Story and Training Discipline of Turkish Archery', d: 'Geleneksel okçuluğun yeniden canlanışı ve okçuluk disiplinleri üzerine uzun bir söyleşi.', de: 'A long conversation on the revival of traditional archery and its disciplines (in Turkish).' },
+];
+
+const PRESS: Item[] = [
+  { ch: 'NTV Tarih', y: 2011, id: 1344, t: 'Dergi kapağında Türk okçuluğu', te: 'Turkish archery on the cover', d: 'Dergi, kasım sayısını Türk okçuluğuna ayırdı; Dr. Murat Özveri hem kapakta hem yazılarıyla içerideydi.', de: 'The magazine devoted its November issue to Turkish archery, with Dr. Murat Özveri on the cover and among the authors.' },
+  { ch: 'İstanbul 2010', y: 2010, id: 843, t: 'Mimar Sinan belgeseli', te: 'The Mimar Sinan documentary', d: 'Belgesel-dramada Osmanlı okçularını canlandırdık; Topkapı Sarayı’nda 350 yıl sonra yeniden ok atıldı.', de: 'We portrayed Ottoman archers in this docudrama; arrows flew at Topkapı Palace again after 350 years.' },
+  { ch: 'Avrupa basını', y: 2010, id: 855, t: 'Kaz Dağları Okçuluk Festivali', te: 'Kaz Dağları Archery Festival', d: 'Düzenlediğimiz uluslararası etkinlik, Avrupa’daki okçuluk dergilerinde yer aldı.', de: 'The international event we organised was covered by archery magazines in Europe.' },
+  { ch: 'Ulusal Kanal', y: 2017, id: 2625, t: 'Ruz-ı Hızır’da Arz-ı Tirendâz', d: 'Sanat ve okçuluk sergimiz Ulusal Kanal’ın konuğu oldu.', de: 'Ulusal Kanal visited our exhibition of art and archery.' },
+];
+
+const db = getDb();
+const all = [FEATURED, ...TV, ...WEB, ...PRESS];
+const ids = all.filter((x) => x.id).map((x) => x.id as number);
+const slugs = all.filter((x) => x.slug).map((x) => x.slug as string);
+const rows = db.prepare(`
+  SELECT t.legacy_id, t.slug, t.cover_image, e.slug AS other_slug FROM articles t
+  LEFT JOIN articles e ON e.group_id = t.group_id AND e.lang = ? AND e.lang != 'tr' AND e.status = 'published'
+  WHERE t.lang = 'tr' AND t.status = 'published' AND (t.legacy_id IN (${ids.map(() => '?').join(',')}) OR t.slug IN (${slugs.map(() => '?').join(',')}))
+`).all(lang, ...ids, ...slugs) as Array<any>;
+const resolve = (x: Item) => {
+  const r = rows.find((a) => (x.id ? Number(a.legacy_id) === x.id : a.slug === x.slug));
+  const article = r ? (r.other_slug ? `/${lang}/makaleler/${r.other_slug}` : `/tr/makaleler/${r.slug}`) : '';
+  return {
+    ...x,
+    article,
+    href: article || `https://www.youtube.com/watch?v=${x.yt}`,
+    img: x.yt && !(x.foto && r?.cover_image) ? `https://i.ytimg.com/vi/${x.yt}/hqdefault.jpg` : r?.cover_image || '/images/kapak-yok.svg',
+    title: tr ? x.t : x.te || x.t,
+    desc: tr ? x.d : x.de,
+    views: tr ? x.v : x.ve,
+    cta: x.yt || x.dm ? (tr ? 'İzle' : 'Watch') : (tr ? 'Haberi oku' : 'Read'),
+  };
+};
+const ok = (x: ReturnType<typeof resolve>) => Boolean(x.article || x.yt); // yayından kalkan yazı kartı görünmez
+const lead = resolve(FEATURED);
+const SECTIONS = [
+  { id: 'tv', title: tr ? 'Öne çıkan programlar' : 'Featured programmes', items: [FEATURED, ...TV].map(resolve).filter(ok) },
+  { id: 'dijital', title: tr ? 'Dijital yayınlar ve söyleşiler' : 'Online shows and talks', items: WEB.map(resolve).filter(ok) },
+  { id: 'basin', title: tr ? 'Basın ve belgesel' : 'Press and documentary', items: PRESS.map(resolve).filter(ok) },
+];
+const CHANNELS = ['TRT 1', 'TRT Okul', 'HaberTürk', 'NTV', 'NTV Spor', 'Skytürk', 'Ulusal Kanal', 'Yaban TV', 'NTV Tarih', 'OMNIBUS'];
+---
+
+<BaseLayout
+  lang={lang}
+  title={`${t(lang, 'navMedia')} — Tirendâz`}
+  description={tr
+    ? 'Tirendâz televizyonda, dijital yayınlarda ve basında: Emrah Safa Gürkan, Tarihin Arka Odası, Gündem Ötesi ve daha fazlası.'
+    : 'Tirendâz on television, online shows and in the press: interviews, live broadcasts and documentaries on Turkish archery.'}
+  canonicalPath={`/${lang}/medyada-biz`}
+  alternateLinks={{ tr: '/tr/medyada-biz', en: '/en/medyada-biz' }}
+  activeNav="media"
+>
+  <style>
+    .md-hero { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); border-radius: 14px; overflow: hidden; color: #f4efe0; background: linear-gradient(120deg, #7E2226 0%, #4A181D 55%, #2A0F14 100%); }
+    .md-hero-text { padding: 22px 28px; display: flex; flex-direction: column; justify-content: center; }
+    .md-hero h1 { font-family: var(--font-serif); font-size: clamp(25px, 2.4vw, 31px); line-height: 1.12; margin: 0 0 8px; color: #fff; }
+    .md-hero-text > p { font-size: 15.5px; line-height: 1.55; margin: 0; color: #e4e0d0; }
+    .md-lead { margin-top: 22px; padding-top: 20px; border-top: 1px solid rgba(255,255,255,.18); }
+    .md-lead h2 { font-family: var(--font-serif); font-size: 20px; line-height: 1.25; margin: 4px 0 6px; color: #fff; }
+    .md-lead p { font-size: 15.5px; line-height: 1.5; margin: 0 0 12px; color: #dcd8c8; }
+    .md-lead small { font-family: var(--font-ui); font-size: 13px; font-weight: 600; color: #e6c14a; }
+    .md-lead a { font-family: var(--font-ui); font-size: 14px; font-weight: 600; color: #fff; }
+
+    .md-play { position: relative; display: block; overflow: hidden; background: #160D0F; }
+    .md-play img { width: 100%; height: 100%; object-fit: cover; display: block; transition: transform .3s ease; }
+    .md-play:hover img { transform: scale(1.03); }
+    .md-btn { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); width: 54px; height: 54px; border-radius: 50%; display: grid; place-items: center; background: rgba(126,34,38,.92); color: #fff; box-shadow: 0 4px 16px rgba(0,0,0,.4); }
+    /* genişlik açıkça verilir: Safari en-boy oranı olan ızgara öğesini genişletmiyor */
+    .md-hero .md-play { align-self: center; width: calc(100% - 18px); margin: 18px 18px 18px 0; aspect-ratio: 16 / 9; border-radius: 10px; box-shadow: 0 8px 28px rgba(0,0,0,.35); }
+    .md-hero .md-btn { width: 78px; height: 78px; background: #c9a227; color: #2B1216; }
+
+    .md-channels { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 22px; margin: 20px 0 0; padding: 14px 20px; list-style: none; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); }
+    .md-channels li { margin: 0; font-family: var(--font-ui); font-size: 14.5px; font-weight: 700; color: var(--ink-muted); }
+
+    .md-sec { margin-top: 26px; }
+    .md-sec > h2 { font-family: var(--font-serif); font-size: 23px; color: var(--accent); margin: 0 0 10px; }
+    .md-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 16px; }
+    .md-card { display: flex; flex-direction: column; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; color: inherit; text-decoration: none; transition: border-color .15s ease; }
+    .md-card:hover { border-color: var(--accent-2); }
+    .md-card .md-play { aspect-ratio: 16 / 9; }
+    .md-ch { position: absolute; left: 10px; bottom: 10px; padding: 4px 9px; border-radius: 5px; background: rgba(28,16,18,.86); color: #fff; font-family: var(--font-ui); font-size: 12.5px; font-weight: 700; }
+    .md-body { display: flex; flex-direction: column; flex: 1; padding: 14px 16px 15px; }
+    .md-body h3 { font-family: var(--font-serif); font-size: 17.5px; line-height: 1.26; margin: 0 0 6px; color: var(--ink); }
+    .md-body p { font-size: 14.5px; line-height: 1.5; margin: 0 0 12px; color: var(--ink-muted); }
+    .md-foot { margin-top: auto; display: flex; justify-content: space-between; gap: 10px; font-family: var(--font-ui); font-size: 13px; color: var(--ink-muted); }
+    .md-foot b { color: var(--accent); }
+
+    .md-dialog { width: min(960px, 94vw); padding: 0; border: 0; border-radius: 12px; background: #160D0F; color: #fff; }
+    .md-dialog::backdrop { background: rgba(0,0,0,.78); }
+    .md-dialog-head { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 10px 10px 10px 18px; font-family: var(--font-ui); font-size: 15px; font-weight: 600; }
+    .md-dialog button { flex: none; width: 44px; height: 44px; border: 0; border-radius: 8px; background: rgba(255,255,255,.1); color: #fff; font-size: 20px; cursor: pointer; }
+    .md-frame { aspect-ratio: 16 / 9; background: #000; }
+    .md-frame :global(iframe) { width: 100%; height: 100%; border: 0; display: block; }
+    .md-dialog-foot { display: flex; flex-wrap: wrap; gap: 6px 20px; padding: 12px 18px 14px; font-family: var(--font-ui); font-size: 14px; }
+    .md-dialog-foot a { color: #e6c14a; }
+
+    @media (max-width: 860px) {
+      .md-hero { grid-template-columns: 1fr; }
+      .md-hero .md-play { order: -1; width: 100%; margin: 0; border-radius: 0; box-shadow: none; }
+      .md-hero-text { padding: 24px 20px; }
+    }
+  </style>
+
+  <main class="wide-container">
+    <header class="md-hero">
+      <div class="md-hero-text">
+        <h1>{t(lang, 'navMedia')}</h1>
+        <p>{tr
+          ? '2010’dan bugüne televizyonda, dijital yayınlarda ve basında Türk okçuluğunu anlatıyoruz.'
+          : 'Since 2010 we have been presenting Turkish archery on television, online and in the press.'}</p>
+        <div class="md-lead">
+          <small>{lead.ch} · {lead.y} · {lead.views} {tr ? 'izlenme' : 'views'}</small>
+          <h2>{lead.title}</h2>
+          <p>{lead.desc}</p>
+          {lead.article && <a href={lead.article}>{tr ? 'Haberi oku' : 'Read the article'}</a>}
+        </div>
+      </div>
+      <a class="md-play" href={lead.href} data-yt={lead.yt} data-title={lead.title} data-article={lead.article} aria-label={`${tr ? 'Videoyu oynat' : 'Play video'}: ${lead.title}`}>
+        <img src={lead.img} alt="" fetchpriority="high" decoding="async" />
+        <span class="md-btn" aria-hidden="true"><svg width="30" height="30" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"></path></svg></span>
+      </a>
+    </header>
+
+    <ul class="md-channels" aria-label={tr ? 'Yer aldığımız yayınlar' : 'Outlets'}>
+      {CHANNELS.map((c) => <li>{c}</li>)}
+    </ul>
+
+    {SECTIONS.map((s) => (
+      <section class="md-sec" id={s.id}>
+        <h2>{s.title}</h2>
+        <div class="md-grid">
+          {s.items.map((x) => (
+            <a class="md-card" href={x.href} data-yt={x.yt} data-title={`${x.ch}: ${x.title}`} data-article={x.article}>
+              <span class="md-play">
+                <img src={x.img} alt="" loading="lazy" decoding="async" />
+                {(x.yt || x.dm) && <span class="md-btn" aria-hidden="true"><svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"></path></svg></span>}
+                <span class="md-ch">{x.ch}</span>
+              </span>
+              <span class="md-body">
+                <h3>{x.title}</h3>
+                <p>{x.desc}</p>
+                <span class="md-foot"><span>{x.y}{x.views ? ` · ${x.views} ${tr ? 'izlenme' : 'views'}` : ''}</span><b>{x.cta}</b></span>
+              </span>
+            </a>
+          ))}
+        </div>
+      </section>
+    ))}
+  </main>
+
+  <dialog class="md-dialog" id="mdDialog" aria-labelledby="mdTitle">
+    <div class="md-dialog-head">
+      <span id="mdTitle"></span>
+      <button type="button" id="mdClose" aria-label={tr ? 'Kapat' : 'Close'}>✕</button>
+    </div>
+    <div class="md-frame" id="mdFrame"></div>
+    <div class="md-dialog-foot">
+      <a id="mdArticle" href="#">{tr ? 'Bu yayınla ilgili yazıyı oku' : 'Read our article'}</a>
+      <a id="mdYt" href="#" target="_blank" rel="noopener">{tr ? 'YouTube’da aç' : 'Open on YouTube'}</a>
+    </div>
+  </dialog>
+
+  <script is:inline>
+    (function () {
+      var dlg = document.getElementById('mdDialog');
+      if (!dlg || !dlg.showModal) return; // eski tarayıcıda bağlantı normal açılır
+      var frame = document.getElementById('mdFrame');
+      document.querySelectorAll('a[data-yt]').forEach(function (a) {
+        a.addEventListener('click', function (e) {
+          if (e.ctrlKey || e.metaKey || e.shiftKey || e.button) return;
+          e.preventDefault();
+          var id = a.getAttribute('data-yt'), art = a.getAttribute('data-article');
+          document.getElementById('mdTitle').textContent = a.getAttribute('data-title');
+          var f = document.createElement('iframe');
+          f.src = 'https://www.youtube-nocookie.com/embed/' + encodeURIComponent(id) + '?autoplay=1&rel=0';
+          f.title = a.getAttribute('data-title');
+          f.allow = 'autoplay; encrypted-media; picture-in-picture; fullscreen';
+          f.allowFullscreen = true;
+          frame.replaceChildren(f);
+          var l = document.getElementById('mdArticle');
+          l.hidden = !art; if (art) l.href = art;
+          document.getElementById('mdYt').href = 'https://www.youtube.com/watch?v=' + encodeURIComponent(id);
+          dlg.showModal();
+        });
+      });
+      document.getElementById('mdClose').addEventListener('click', function () { dlg.close(); });
+      dlg.addEventListener('click', function (e) { if (e.target === dlg) dlg.close(); });
+      dlg.addEventListener('close', function () { frame.replaceChildren(); });
+    })();
+  </script>
+</BaseLayout>

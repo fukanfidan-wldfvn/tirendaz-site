@@ -1,0 +1,46 @@
+# DENEME ADRESİ: site tirendaz.com'a bağlanmadan önce burada açılıp kontrol edilir (KURULUM.md, 5. adım).
+# Arama motorlarına kapalıdır. Onaydan sonra yerine deploy/Caddyfile konur.
+
+yeni.tirendaz.com {
+	encode zstd gzip
+
+	# Yazı fotoğrafları ve panelden yüklenenler (doğrudan Caddy sunar, Node yorulmaz)
+	handle /uploads/* {
+		root * /srv/tirendaz/public
+		header Cache-Control "public, max-age=2592000"
+		header X-Content-Type-Options "nosniff"
+		file_server
+	}
+
+	# Derlenmiş dosyalar (adlarında içerik özeti var, güvenle 1 yıl önbelleğe alınır)
+	handle /_astro/* {
+		root * /srv/tirendaz/dist/client
+		header Cache-Control "public, max-age=31536000, immutable"
+		file_server
+	}
+
+	# Diğer sabit görseller (robots.txt burada DEĞİL: onu uygulama üretir)
+	@static path /images/* /fonts/* /favicon.*
+	handle @static {
+		root * /srv/tirendaz/dist/client
+		header Cache-Control "public, max-age=604800"
+		file_server
+	}
+
+	# Gerisi Node uygulamasına
+	handle {
+		reverse_proxy 127.0.0.1:4321
+	}
+
+	header {
+		X-Robots-Tag "noindex, nofollow"
+		-Server
+	}
+
+	log {
+		output file /var/log/caddy/tirendaz-deneme.log {
+			roll_size 10mb
+			roll_keep 5
+		}
+	}
+}

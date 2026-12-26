@@ -1,24 +1,87 @@
 ---
 import BaseLayout from '../../layouts/BaseLayout.astro';
-import { getDb } from '../../db/database';
 import { isValidLang, t, type Lang } from '../../i18n/translations';
 
 const langParam = Astro.params.lang;
 if (!isValidLang(langParam)) return Astro.redirect('/tr/yayinlar', 302);
 const lang: Lang = langParam;
 
-const db = getDb();
-const catNames = lang === 'en'
-  ? ['Books', 'Articles']
-  : ['Kitaplar', 'Türk Geleneksel Okçuluğu', 'Books'];
-const placeholders = catNames.map(() => '?').join(',');
+type Book = {
+  title: string;
+  author: Record<Lang, string>;
+  year: string;
+  cover: string;
+  link?: { href: string; label: Record<Lang, string> };
+  contact?: boolean;
+  desc: Record<Lang, string>;
+};
 
-const items = db.prepare(`
-  SELECT slug, title, subtitle, cover_image, category, published_at, reading_time_min
-  FROM articles
-  WHERE lang = ? AND status = 'published' AND category IN (${placeholders})
-  ORDER BY CASE WHEN category IN ('Kitaplar', 'Books') THEN 0 ELSE 1 END, published_at DESC
-`).all(lang, ...catNames) as Array<any>;
+// Tirendâz yazarlarının basılı yayınları (orijinal tirendaz.com "Kitap" sayfasındaki liste)
+const BOOKS: Book[] = [
+  {
+    title: 'Türk Yayı ve Av — Dünü, Bugünü, Uygulamaları',
+    author: { tr: 'Dr. Murat Özveri', en: 'Dr. Murat Özveri', hu: 'Dr. Murat Özveri', pl: 'Dr. Murat Özveri' },
+    year: '2018',
+    cover: '/images/kitaplar/turk-yayi-ve-av.jpg',
+    contact: true,
+    desc: {
+      tr: 'Tirendâz kurucularından Dr. Murat Özveri’nin okçuluk üzerine ikinci kitabı. Türk avcılık kültürü ve tarihini bütün zenginliğiyle anlatmasının yanında, Türk yayının avcılıkta kullanımıyla ilgili teorik ve pratik bilgiyi de meraklılarına ulaştırıyor.',
+      en: 'The second book on archery by Dr. Murat Özveri, founder of Tirendâz. Besides covering Turkish hunting culture and history in all its richness, it offers theoretical and practical knowledge on hunting with the Turkish bow.',
+      hu: 'Dr. Murat Özveri, a Tirendâz alapítójának második íjászati könyve. A török vadászati kultúra és történelem bemutatása mellett elméleti és gyakorlati tudnivalókat ad a török íjjal való vadászatról.',
+      pl: 'Druga książka o łucznictwie autorstwa dr. Murata Özveriego, założyciela Tirendâz. Obok bogatego obrazu tureckiej kultury i historii łowieckiej przynosi teoretyczną i praktyczną wiedzę o polowaniu z łukiem tureckim.',
+    },
+  },
+  {
+    title: 'Okçuluk Hakkında Merak Ettiğiniz Her Şey',
+    author: { tr: 'Dr. Murat Özveri', en: 'Dr. Murat Özveri', hu: 'Dr. Murat Özveri', pl: 'Dr. Murat Özveri' },
+    year: '2006',
+    cover: '/images/kitaplar/okculuk-hakkinda-kapak.jpg',
+    contact: true,
+    desc: {
+      tr: 'Okçuluk binlerce yıl boyunca toplumların en önemli uzun menzil savaş gücü olmuştur. Ateşli silahların yaygınlaşmasından hemen önce malzeme, teknik ve sanat yönünden doruk noktasına çıkan Osmanlı okçuluğunu her yönüyle ele alan bir başvuru kitabı.',
+      en: 'Ottoman archery, which reached its structural, technical and artistic pinnacle just before the advent of firearms, still attracts the awe of the western world. This book deals with practically every aspect of this particular piece of cultural heritage.',
+      hu: 'Az oszmán íjászat, amely a lőfegyverek elterjedése előtt szerkezeti, technikai és művészeti csúcsára jutott, ma is lenyűgözi a nyugati világot. A könyv e kulturális örökség szinte minden vonatkozását tárgyalja.',
+      pl: 'Łucznictwo osmańskie, które tuż przed upowszechnieniem broni palnej osiągnęło szczyt konstrukcyjny, techniczny i artystyczny, wciąż budzi podziw Zachodu. Książka omawia niemal każdy aspekt tego dziedzictwa.',
+    },
+  },
+  {
+    title: 'Mounted Archery in the Americas',
+    author: {
+      tr: 'Long Riders’ Guild Press — Asya okçuluğu bölümü: Dr. Murat Özveri',
+      en: 'Long Riders’ Guild Press — Asian archery chapter: Dr. Murat Özveri',
+      hu: 'Long Riders’ Guild Press — Ázsiai íjászat fejezet: Dr. Murat Özveri',
+      pl: 'Long Riders’ Guild Press — rozdział o łucznictwie azjatyckim: dr Murat Özveri',
+    },
+    year: '',
+    cover: '/images/kitaplar/mounted-archery-americas.jpg',
+    link: {
+      href: 'http://www.lrgaf.org/books1.htm',
+      label: { tr: 'Kitap hakkında', en: 'About the book', hu: 'A könyvről', pl: 'O książce' },
+    },
+    desc: {
+      tr: 'Atlı okçuluğun Avrasya bozkırlarındaki binlerce yıllık köklerinden Amerika kıtasında yeniden canlanışına uzanan tarihini anlatan, bol resimli bir kitap. Asya okçuluğu bölümünü Dr. Murat Özveri yazmıştır.',
+      en: 'This fascinating and amply illustrated book charts the history of mounted archery from its ancient roots on the steppes of Eurasia to its current resurgence in the Americas. Murat Özveri has written the chapter on Asian archery.',
+      hu: 'Gazdagon illusztrált könyv a lovasíjászat történetéről az eurázsiai sztyeppéktől az amerikai újjáéledésig. Az ázsiai íjászatról szóló fejezetet Murat Özveri írta.',
+      pl: 'Bogato ilustrowana książka o historii łucznictwa konnego od korzeni na stepach Eurazji po jego odrodzenie w Amerykach. Rozdział o łucznictwie azjatyckim napisał Murat Özveri.',
+    },
+  },
+];
+
+// Kitaplar hakkında bilgi almak için yazarın e-posta adresi
+const CONTACT_EMAIL = 'kemankesim@yahoo.com';
+const contactLabel: Record<Lang, string> = {
+  tr: 'Kitap hakkında bilgi almak için yazarla iletişime geçin:',
+  en: 'For information about the book, contact the author:',
+  hu: 'A könyvvel kapcsolatos információért írjon a szerzőnek:',
+  pl: 'Informacje o książce: skontaktuj się z autorem:',
+};
+
+const intro: Record<Lang, string> = {
+  tr: 'Tirendâz yazarlarının basılı yayınları.',
+  en: 'Printed publications by Tirendâz authors.',
+  hu: 'A Tirendâz szerzőinek nyomtatott kiadványai.',
+  pl: 'Publikacje drukowane autorów Tirendâz.',
+};
 ---
 
 <BaseLayout
@@ -28,32 +91,116 @@ const items = db.prepare(`
   alternateLinks={{ tr: '/tr/yayinlar', en: '/en/yayinlar', hu: '/hu/yayinlar', pl: '/pl/yayinlar' }}
   activeNav="publications"
 >
-  <main class="wide-container">
-    <h1 style="font-family:var(--font-serif); font-size:36px; margin:0 0 8px;">{t(lang, 'navPublications')}</h1>
-    <p style="font-family:var(--font-ui); font-size:14.5px; color:var(--ink-muted); margin:0 0 28px;">
-      Tirendâz kitapları, temel başvuru rehberleri ve monografiler.
-    </p>
+  <style>
+    .books { display: flex; flex-direction: column; gap: 16px; }
+    .book {
+      display: grid;
+      grid-template-columns: 140px 1fr;
+      gap: 22px;
+      align-items: start;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 16px 18px;
+    }
+    .book-cover {
+      width: 200px;
+      aspect-ratio: 2 / 3;
+      object-fit: contain;
+      background: #fff;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      display: block;
+    }
+    .book h2 { font-family: var(--font-serif); font-size: 21px; line-height: 1.25; margin: 0 0 6px; color: var(--ink); }
+    .book-meta { font-family: var(--font-ui); font-size: 13.5px; color: var(--accent-2); font-weight: 600; margin-bottom: 14px; }
+    .book p { font-size: 16px; line-height: 1.65; color: var(--ink-muted); margin: 0 0 16px; }
+    .book-link {
+      display: inline-block;
+      font-family: var(--font-ui);
+      font-size: 14px;
+      font-weight: 600;
+      padding: 9px 16px;
+      border-radius: 8px;
+      background: var(--accent);
+      color: #fff;
+      text-decoration: none;
+    }
+    .book-contact { font-family: var(--font-ui); font-size: 14px; color: var(--ink-muted); display: flex; flex-direction: column; gap: 6px; }
+    .book-contact a {
+      display: inline-flex; align-items: center; gap: 8px; align-self: flex-start;
+      padding: 8px 14px; border: 1px solid var(--accent); border-radius: 8px;
+      color: var(--accent); font-weight: 600; text-decoration: none;
+    }
+    .book-contact a:hover { background: var(--accent); color: #fff; }
+    .book-more, .book-contact .short { display: none; }
 
-    <div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(320px, 1fr)); gap:24px;">
-      {items.map((art) => (
-        <article style="background:var(--surface); border:1px solid var(--border); border-radius:var(--radius); overflow:hidden; display:flex; flex-direction:column;">
-          {art.cover_image && (
-            <a href={`/${lang}/makaleler/${art.slug}`}>
-              <img src={art.cover_image} alt={art.title} style="width:100%; aspect-ratio:16/9; object-fit:cover; display:block;" loading="lazy" />
-            </a>
-          )}
-          <div style="padding:18px; display:flex; flex-direction:column; gap:8px; flex:1;">
-            <span style="font-family:var(--font-ui); font-size:12px; color:var(--accent-2); font-weight:600;">{art.category}</span>
-            <h2 style="font-family:var(--font-serif); font-size:21px; margin:0; line-height:1.28;">
-              <a href={`/${lang}/makaleler/${art.slug}`} style="color:var(--ink); text-decoration:none;">{art.title}</a>
-            </h2>
-            <p style="font-size:14.5px; color:var(--ink-muted); margin:0; line-height:1.55;">{art.subtitle}</p>
-            <div style="margin-top:auto; padding-top:10px; font-family:var(--font-ui); font-size:12.5px; color:var(--ink-muted);">
-              {art.published_at} · {art.reading_time_min} {t(lang, 'minRead')}
+    /* Telefon: koyu yeşil başlık, kapağı solda ince kartlar; açıklama kısa, dokununca açılır */
+    @media (max-width: 760px) {
+      .books-head { margin-bottom: 12px; padding: 14px 16px; border-radius: 14px; background: linear-gradient(120deg, #7E2226 0%, #4A181D 55%, #2A0F14 100%); }
+      .books-head h1 { color: #fff; }
+      .books-head p { margin: 2px 0 0 !important; font-size: 13.5px !important; color: #E8DEDA !important; }
+      .books { gap: 10px; }
+      .book { grid-template-columns: 104px minmax(0, 1fr); gap: 0; align-items: stretch; padding: 0; overflow: hidden; border-radius: 14px; box-shadow: 0 3px 12px rgba(0, 0, 0, .06); }
+      .book-side { display: flex; align-items: center; justify-content: center; padding: 12px; background: linear-gradient(160deg, #F0E9E3, #DFD3CA); }
+      .book-cover { width: 80px; height: auto; aspect-ratio: auto; max-height: 124px; object-fit: contain; border: 0; border-radius: 3px; background: none; box-shadow: 0 6px 14px rgba(45,16,18, .35); }
+      .book-text { min-width: 0; padding: 10px 14px 12px; }
+      .book h2 { font-size: 17px; line-height: 1.22; margin-bottom: 3px; }
+      .book-meta { margin-bottom: 5px; font-size: 12.5px; line-height: 1.35; }
+      .book p { margin-bottom: 0; font-size: 14px; line-height: 1.42; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+      .book.open p { display: block; }
+      .book-foot { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 14px; margin-top: 8px; }
+      .book-contact { flex-direction: row; }
+      .book-contact > span, .book-contact .long { display: none; }
+      .book-contact .short { display: inline; }
+      .book-contact a, .book-link { padding: 7px 12px; font-size: 13px; border: 0; border-radius: 99px; background: var(--accent); color: #fff; }
+      .book-more { display: inline-block; padding: 7px 0; border: 0; background: none; color: var(--accent); font: 600 13px var(--font-ui); cursor: pointer; }
+    }
+    @media (max-width: 760px) { :global(html[data-tone='dark']) .book-side { background: linear-gradient(160deg, #3E2226, #2A171A); } }
+  </style>
+  <main class="wide-container">
+    <header class="books-head">
+    <h1 style="font-family:var(--font-serif); font-size:28px; margin:0 0 4px;">{t(lang, 'navPublications')}</h1>
+    <p style="font-family:var(--font-ui); font-size:14.5px; color:var(--ink-muted); margin:0 0 28px;">{intro[lang]}</p>
+    </header>
+
+    <div class="books">
+      {BOOKS.map((b) => (
+        <article class="book">
+          <div class="book-side"><img class="book-cover" src={b.cover} alt={b.title} loading="lazy" /></div>
+          <div class="book-text">
+            <h2>{b.title}</h2>
+            <div class="book-meta">{b.author[lang]}{b.year && ` · ${b.year}`}</div>
+            <p>{b.desc[lang]}</p>
+            <div class="book-foot">
+            {b.link && (
+              <a class="book-link" href={b.link.href} target="_blank" rel="noopener">{b.link.label[lang]}</a>
+            )}
+            {b.contact && (
+              <div class="book-contact">
+                <span>{contactLabel[lang]}</span>
+                <a href={`mailto:${CONTACT_EMAIL}?subject=${encodeURIComponent(b.title)}`}>
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                    <rect x="2" y="4" width="20" height="16" rx="2"></rect>
+                    <path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7"></path>
+                  </svg>
+                  <span class="long">Dr. Murat Özveri · {CONTACT_EMAIL}</span>
+                  <span class="short">{lang === 'tr' ? 'Yazara yaz' : 'Email the author'}</span>
+                </a>
+              </div>
+            )}
+              <button type="button" class="book-more" aria-expanded="false" data-more={lang === 'tr' ? 'Devamını oku' : 'Read more'} data-less={lang === 'tr' ? 'Kısalt' : 'Show less'}>{lang === 'tr' ? 'Devamını oku' : 'Read more'}</button>
             </div>
           </div>
         </article>
       ))}
     </div>
   </main>
+  <script>
+    document.querySelectorAll<HTMLButtonElement>('.book-more').forEach((b) => b.addEventListener('click', () => {
+      const open = b.closest('.book')!.classList.toggle('open');
+      b.textContent = (open ? b.dataset.less : b.dataset.more) || '';
+      b.setAttribute('aria-expanded', String(open));
+    }));
+  </script>
 </BaseLayout>

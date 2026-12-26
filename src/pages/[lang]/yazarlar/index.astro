@@ -1,0 +1,267 @@
+---
+import BaseLayout from '../../../layouts/BaseLayout.astro';
+import { getDb } from '../../../db/database';
+import { isValidLang, t, type Lang } from '../../../i18n/translations';
+
+const langParam = Astro.params.lang;
+if (!isValidLang(langParam)) {
+  return Astro.redirect('/tr/yazarlar', 302);
+}
+const lang: Lang = langParam;
+
+const db = getDb();
+// Sitede en az bir yazısı (tek başına ya da ortak) yayında olan bütün yazarlar; grup hesabı hariç
+const authors = db.prepare(`
+  SELECT * FROM (
+    SELECT au.*, (
+      SELECT COUNT(*) FROM articles x
+      WHERE x.status = 'published'
+        AND (x.author_id = au.id OR (',' || COALESCE(x.coauthor_ids, '') || ',') LIKE '%,' || au.id || ',%')
+    ) AS article_count
+    FROM authors au
+    WHERE au.slug <> 'tirendaz'
+  ) WHERE article_count > 0
+  ORDER BY article_count DESC, name ASC
+`).all() as Array<any>;
+
+// Sıra: Dr. Murat Özveri → Prof. → Doç. → diğer Dr.'lar → Furkan Fidan → Harun Deniz → Cem Dönmez → kalanlar (yazı sayısına göre)
+function rank(a: any): number {
+  if (a.slug === 'dr-murat-ozveri') return 0;
+  if (/^Prof\./.test(a.name)) return 1;
+  if (/^(Doç|Assoc)\./.test(a.name)) return 2;
+  if (/(^|\s)Dr\./.test(a.name)) return 3;
+  if (a.slug === 'furkan-fidan') return 4;
+  if (a.slug === 'harun-deniz') return 5;
+  if (a.slug === 'cem-donmez') return 6;
+  return 7;
+}
+authors.sort((a, b) => rank(a) - rank(b)); // eşitlerde sorgudaki sıra korunur
+
+// Uzun özgeçmişlerde ilk 2 cümle görünür, devamı tıklayınca açılır
+const moreLabel: Record<string, string> = { tr: 'Devamını oku', en: 'Read more', hu: 'Tovább', pl: 'Czytaj dalej' };
+function splitBio(text: string): { short: string; rest: string } {
+  const clean = text.replace(/\s+/g, ' ').trim();
+  const ABBR = /(?:^|\s)(?:Dr|Prof|Doç|Yrd|Av|Op|Uzm|vb|vs|bkz|St|Mr|Mrs|Hz|[A-ZÇĞİÖŞÜ]|\d+)\.$/;
+  const parts: string[] = [];
+  let cur = '';
+  for (let i = 0; i < clean.length; i++) {
+    cur += clean[i];
+    if (/[.!?…]/.test(clean[i]) && clean[i + 1] === ' ' && /[A-ZÇĞİÖŞÜ0-9"“(]/.test(clean[i + 2] || '') && !(clean[i] === '.' && ABBR.test(cur))) {
+      parts.push(cur.trim()); cur = '';
+    }
+  }
+  if (cur.trim()) parts.push(cur.trim());
+  let short = '';
+  let k = 0;
+  for (; k < parts.length; k++) {
+    const next = (short + ' ' + parts[k].trim()).trim();
+    if (k >= 2 || (short && next.length > 170)) break;
+    short = next;
+  }
+  // İlk cümle tek başına çok uzunsa sözcük sınırından kes
+  if (short.length > 200) {
+    const cut = short.slice(0, 180).replace(/\s+\S*$/, '');
+    const restAll = (short.slice(cut.length) + ' ' + parts.slice(k).join(' ')).trim();
+    return { short: cut + '…', rest: restAll };
+  }
+  const rest = parts.slice(k).map((x) => x.trim()).join(' ').trim();
+  return rest.length < 25 ? { short: clean, rest: '' } : { short, rest };
+}
+---
+
+<BaseLayout
+  lang={lang}
+  title={`${t(lang, 'navAuthors')} — Tirendâz`}
+  description={t(lang, 'heroSubtitle')}
+  canonicalPath={`/${lang}/yazarlar`}
+  alternateLinks={{
+    tr: '/tr/yazarlar',
+    en: '/en/yazarlar',
+    hu: '/hu/yazarlar',
+    pl: '/pl/yazarlar',
+  }}
+  activeNav="authors"
+>
+  <style>
+    .about-hero {
+      max-width: var(--container-max);
+      margin: 0 auto;
+      padding: 28px 28px 22px;
+      border-bottom: 1px solid var(--border);
+      display: grid;
+      grid-template-columns: 1.25fr 0.75fr;
+      gap: 32px;
+      align-items: center;
+    }
+    .about-hero h1 {
+      font-family: var(--font-serif);
+      font-size: clamp(26px, 2.4vw, 31px);
+      margin: 0 0 16px;
+      color: var(--ink);
+    }
+    .about-hero p {
+      font-size: 16px;
+      line-height: 1.75;
+      color: var(--ink-muted);
+      margin: 0 0 16px;
+    }
+    .about-hero p.about-contrib { border-left: 3px solid var(--accent-2); padding-left: 16px; color: var(--ink); margin-bottom: 0; }
+    .about-stats {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 14px;
+      font-family: var(--font-ui);
+    }
+    .about-stat {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 14px 16px;
+    }
+    .about-stat strong {
+      display: block;
+      font-size: 21px;
+      color: var(--accent);
+      margin-bottom: 4px;
+    }
+    .about-stat span { font-size: 13px; color: var(--ink-muted); }
+
+    .team-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+      gap: 16px;
+      margin-top: 24px;
+    }
+    .team-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 14px 16px;
+      display: flex;
+      gap: 16px;
+      align-items: flex-start;
+    }
+    .team-card img {
+      width: 68px;
+      height: 68px;
+      border-radius: 50%;
+      object-fit: cover;
+      border: 1px solid var(--border);
+      flex-shrink: 0;
+    }
+    .team-card h3, .team-card h2.team-name {
+      font-family: var(--font-serif);
+      font-size: 18px;
+      margin: 0 0 4px;
+    }
+    .team-card h3 a, .team-card .team-name a { color: var(--ink); text-decoration: none; }
+    .team-card h3 a:hover, .team-card .team-name a:hover { color: var(--accent); }
+    .team-card p { font-size: 14px; line-height: 1.55; color: var(--ink-muted); margin: 8px 0 0; }
+    .bio-toggle { font-family: var(--font-ui); font-size: 13px; font-weight: 600; color: var(--accent); white-space: nowrap; text-decoration: none; }
+    .bio-toggle:hover { text-decoration: underline; }
+
+    .bio-dialog {
+      width: min(620px, calc(100vw - 32px)); max-height: min(80vh, 720px); margin: auto; padding: 0;
+      border: 1px solid var(--border); border-radius: 14px; background: var(--surface); color: var(--ink);
+      box-shadow: 0 24px 60px rgba(0,0,0,.35); overflow: hidden;
+    }
+    .bio-dialog[open] { display: flex; flex-direction: column; }
+    .bio-dialog::backdrop { background: rgba(24,10,12,.55); }
+    .bd-head { display: flex; align-items: center; gap: 16px; padding: 20px 22px; border-bottom: 1px solid var(--border); }
+    .bd-head img { width: 72px; height: 72px; border-radius: 50%; object-fit: cover; border: 1px solid var(--border); flex-shrink: 0; }
+    .bd-name { font-family: var(--font-serif); font-size: 24px; line-height: 1.2; margin: 0; flex: 1; }
+    .bd-close { flex: 0 0 auto; align-self: flex-start; width: 40px; height: 40px; border: 1px solid var(--border); border-radius: 50%; background: none; color: var(--ink); font-size: 22px; line-height: 1; cursor: pointer; }
+    .bd-close:hover { border-color: var(--accent); color: var(--accent); }
+    .bd-body { padding: 18px 22px; overflow-y: auto; font-size: 17px; line-height: 1.65; white-space: pre-line; }
+    .bd-foot { padding: 14px 22px; border-top: 1px solid var(--border); }
+    .bd-foot a { font-family: var(--font-ui); font-size: 14px; font-weight: 600; color: var(--accent); }
+    /* Aynı satırdaki kartlar aynı yükseklikte */
+    .team-grid { align-items: stretch; }
+
+    @media (max-width: 860px) {
+      .about-hero { grid-template-columns: 1fr; padding: 28px 16px; }
+    }
+  </style>
+
+  <section class="about-hero">
+    <div>
+      <h1>{t(lang, 'navAuthors')}</h1>
+      <p>{t(lang, 'aboutP2')}</p>
+      <p class="about-contrib">{lang === 'tr'
+        ? 'Yazarlarımızın kaleme aldığı makaleler; tarihî kaynakların incelenmesini, müze koleksiyonları üzerindeki çalışmaları ve deneysel atış araştırmalarını bir araya getirerek Türk okçuluk literatürüne özgün katkılar sunmaktadır. Bu birikim, bu alanda çalışan araştırmacılar ve okçular için başvurulabilecek kalıcı bir kaynak oluşturmayı amaçlar.'
+        : 'The articles written by our authors bring together the study of historical sources, work on museum collections and experimental shooting research, making an original contribution to the literature on Turkish archery. This body of work aims to be a lasting reference for researchers and archers in the field.'}</p>
+    </div>
+    <div class="about-stats">
+      <div class="about-stat">
+        <strong>{lang === 'tr' ? '2004’ten beri' : 'Since 2004'}</strong>
+        <span>{lang === 'tr' ? 'Kesintisiz saha ve kaynak araştırması' : 'Continuous field and source research'}</span>
+      </div>
+      <div class="about-stat">
+        <strong>250+</strong>
+        <span>{lang === 'tr' ? 'İçerik: makale, haber ve video' : 'Pieces of content: articles, news and videos'}</span>
+      </div>
+      <div class="about-stat">
+        <strong>{lang === 'tr' ? 'Çift Dilli Yayın' : 'Bilingual'}</strong>
+        <span>{lang === 'tr' ? 'Türkçe · İngilizce' : 'Turkish · English'}</span>
+      </div>
+      <div class="about-stat">
+        <strong>APA 7 + PDF</strong>
+        <span>{lang === 'tr' ? 'Akademik kaynak ve indirilebilir arşiv' : 'Academic citation and downloadable archive'}</span>
+      </div>
+    </div>
+  </section>
+
+  <section class="wide-container">
+    <div class="team-grid">
+      {authors.map((a) => (
+        <div class="team-card">
+          <img src={a.avatar_url || '/images/tirendaz-logo.png'} alt={a.name} loading="lazy" decoding="async" style={a.avatar_url ? undefined : 'object-fit:contain; padding:5px; box-sizing:border-box;'} />
+          <div>
+            <h2 class="team-name"><a href={`/${lang}/yazarlar/${a.slug}`}>{a.name}</a></h2>
+            <div style="font-family:var(--font-ui); font-size:12px; color:var(--accent-2); font-weight:600;">{a.affiliation}</div>
+            {(() => {
+              const b = splitBio(String(a[`bio_${lang}`] || a.bio_tr || a.bio_en || ''));
+              const full = String(a[`bio_${lang}`] || a.bio_tr || a.bio_en || '').trim();
+              return b.rest ? (
+                <p>{b.short} <a class="bio-toggle" href={`/${lang}/yazarlar/${a.slug}`} data-bio={full} aria-haspopup="dialog" aria-label={`${moreLabel[lang]}: ${a.name}`}>{moreLabel[lang]}</a></p>
+              ) : <p>{b.short}</p>;
+            })()}
+          </div>
+        </div>
+      ))}
+    </div>
+  </section>
+
+  <dialog class="bio-dialog" id="bioDialog" aria-labelledby="bdName">
+    <div class="bd-head">
+      <img id="bdImg" src="/images/tirendaz-logo.png" alt="" width="72" height="72" />
+      <h2 class="bd-name" id="bdName"></h2>
+      <button class="bd-close" id="bdClose" type="button" aria-label={lang === 'tr' ? 'Kapat' : 'Close'}>×</button>
+    </div>
+    <div class="bd-body" id="bdBody" tabindex="0"></div>
+    <div class="bd-foot"><a id="bdLink" href={`/${lang}/yazarlar`}>{lang === 'tr' ? 'Yazarın sayfası ve yazıları →' : 'Author page and articles →'}</a></div>
+  </dialog>
+  <script is:inline>
+    // Özgeçmişin devamı ayrı pencerede açılır; kartların boyu değişmez
+    (function () {
+      var d = document.getElementById('bioDialog');
+      if (!d || !d.showModal) return; // eski tarayıcı: bağlantı yazarın sayfasına gider
+      document.querySelectorAll('.bio-toggle').forEach(function (a) {
+        a.addEventListener('click', function (e) {
+          if (e.ctrlKey || e.metaKey || e.shiftKey) return;
+          e.preventDefault();
+          var card = a.closest('.team-card');
+          document.getElementById('bdName').textContent = card.querySelector('.team-name').textContent;
+          document.getElementById('bdImg').src = card.querySelector('img').src;
+          var body = document.getElementById('bdBody');
+          body.textContent = a.dataset.bio;
+          document.getElementById('bdLink').href = a.href;
+          d.showModal();
+          body.scrollTop = 0;
+        });
+      });
+      document.getElementById('bdClose').addEventListener('click', function () { d.close(); });
+      d.addEventListener('click', function (e) { if (e.target === d) d.close(); });
+    })();
+  </script>
+</BaseLayout>

@@ -1,7 +1,11 @@
 ---
 import BaseLayout from '../../../layouts/BaseLayout.astro';
+import { stubTarget } from '../../../lib/archive-pages';
 import { getDb } from '../../../db/database';
-import { isValidLang, LANG_LABELS, t, type Lang } from '../../../i18n/translations';
+import { formatDate, isValidLang, LANG_LABELS, t, type Lang } from '../../../i18n/translations';
+import { needsSummary } from '../../../lib/article-admin';
+import { getAuthenticatedAdmin } from '../../../lib/auth';
+import { imageSize } from '../../../lib/image-size';
 import { buildApa7Citation, renderArticleMarkdown, type GlossaryTerm } from '../../../lib/markdown';
 
 const langParam = Astro.params.lang;
@@ -13,23 +17,58 @@ if (!isValidLang(langParam) || !slug) {
 const lang: Lang = langParam;
 
 const db = getDb();
+// Yönetici, yayınlanmamış yazıyı ?onizle=1 ile görebilir
+const preview = Astro.url.searchParams.has('onizle') && !!getAuthenticatedAdmin(Astro.cookies);
 const article = db.prepare(`
   SELECT
     a.*,
-    au.name AS author_name,
+    COALESCE(NULLIF(a.author_display, ''), au.name) AS author_name,
     au.slug AS author_slug,
     au.email AS author_email,
     au.affiliation AS author_affiliation,
     au.avatar_url AS author_avatar
   FROM articles a
   LEFT JOIN authors au ON au.id = a.author_id
-  WHERE a.lang = ? AND a.slug = ? AND a.status = 'published'
+  WHERE a.lang = ? AND a.slug = ? AND (a.status = 'published' OR ? = 1)
   LIMIT 1
-`).get(lang, slug) as any;
+`).get(lang, slug, preview ? 1 : 0) as any;
 
 if (!article) {
-  return new Response('Makale bulunamadı', { status: 404 });
+  // Adresi panelden değiştirilen yazılar: eski adres yeni adrese yönlenir
+  const moved = db.prepare(`SELECT a.lang, a.slug FROM article_old_slugs o JOIN articles a ON a.id = o.article_id WHERE o.lang = ? AND o.slug = ? AND a.status = 'published' LIMIT 1`).get(lang, slug) as any;
+  if (moved) return Astro.redirect(`/${moved.lang}/makaleler/${moved.slug}`, 301);
+  // Diğer dildeki adresle gelindiyse o yazının bu dildeki sayfası, yoksa yazının kendisi açılır
+  const other = db.prepare(`
+    SELECT COALESCE(b.lang, a.lang) AS lang, COALESCE(b.slug, a.slug) AS slug FROM articles a
+    LEFT JOIN articles b ON b.group_id = a.group_id AND b.lang = ? AND b.status = 'published'
+    WHERE a.lang != ? AND a.slug = ? AND a.status = 'published' LIMIT 1
+  `).get(lang, lang, slug) as any;
+  if (other) return Astro.redirect(`/${other.lang}/makaleler/${other.slug}`, 302);
+  return new Response(null, { status: 404 }) /* 404.astro gösterilir */;
 }
+
+// Eski sitenin içeriksiz ara sayfaları ilgili bölüme yönlenir
+const section = preview ? null : stubTarget(article);
+if (section) return Astro.redirect(section, 302);
+
+// Ana yazar + ortak yazarlar (sırasıyla)
+const coauthorIds = String(article.coauthor_ids || '')
+  .split(',')
+  .map((s) => Number(s.trim()))
+  .filter((n) => Number.isInteger(n) && n > 0 && n !== article.author_id);
+const coauthorRows = coauthorIds.length
+  ? (db.prepare(`SELECT id, name, slug, email, affiliation FROM authors WHERE id IN (${coauthorIds.map(() => '?').join(',')})`).all(...coauthorIds) as Array<any>)
+  : [];
+const authorList: Array<{ name: string; slug: string; email: string; affiliation: string }> = [
+  ...(article.author_slug
+    ? [{ name: db.prepare(`SELECT name FROM authors WHERE id = ?`).get(article.author_id)?.name || article.author_name, slug: article.author_slug, email: article.author_email || '', affiliation: article.author_affiliation || '' }]
+    : []),
+  ...coauthorIds
+    .map((id) => coauthorRows.find((r) => r.id === id))
+    .filter(Boolean)
+    .map((r: any) => ({ name: r.name, slug: r.slug, email: r.email || '', affiliation: r.affiliation || '' })),
+];
+const affiliations = [...new Set(authorList.map((a) => a.affiliation).filter(Boolean))];
 
 // Fetch sibling translations in the same group_id for hreflang & switcher
 const siblings = db.prepare(`
@@ -47,7 +86,7 @@ const glossary = db.prepare(`
   SELECT term, definition FROM glossary_terms WHERE lang = ?
 `).all(lang) as GlossaryTerm[];
 
-const { html: renderedHtml, toc } = renderArticleMarkdown(article.content_md, glossary);
+const { html: renderedHtml, toc } = renderArticleMarkdown(article.content_md, glossary, lang);
 
 type MarginItem = {
   side: 'left' | 'right';
@@ -67,6 +106,14 @@ try {
 
 const leftMargins = marginItems.filter((m) => m.side === 'left');
 const rightMargins = marginItems.filter((m) => m.side === 'right');
+
+// Özeti olmayan video ve albümlerde arama motorlarına başlıktan bir cümle verilir
+const metaDescription = (article.meta_description || article.subtitle || '').trim()
+  || (lang === 'tr' ? `${article.title}. Tirendâz Geleneksel Türk Okçuluğu arşivinden.` : `${article.title}. From the Tirendâz Traditional Turkish Archery archive.`);
+
+// Kapak en çok 460x300 yer kaplar; ölçüsü bilinirse kutu fotoğrafın oranına uyar
+const coverSize = article.cover_image ? imageSize(article.cover_image) : null;
+const coverWidth = coverSize ? Math.max(200, Math.round(Math.min(460, (300 * coverSize[0]) / coverSize[1]))) : 0;
 
 const siteUrl = (process.env.SITE_URL || 'https://www.tirendaz.com').replace(/\/$/, '');
 const persistentUrl = `${siteUrl}/${lang}/makaleler/${article.slug}`;
@@ -88,22 +135,20 @@ const articleJsonLd = {
     {
       '@type': 'Article',
       headline: article.title,
-      description: article.meta_description || article.subtitle || '',
+      description: metaDescription,
       inLanguage: lang,
       datePublished: article.published_at,
       dateModified: (article.updated_at || article.published_at || '').slice(0, 10),
       mainEntityOfPage: persistentUrl,
       ...(article.cover_image ? { image: [article.cover_image] } : {}),
-      author: {
-        '@type': 'Person',
-        name: article.author_name || 'Tirendâz',
-        ...(article.author_slug ? { url: `${siteUrl}/${lang}/yazarlar/${article.author_slug}` } : {}),
-      },
+      author: authorList.length
+        ? authorList.map((au) => ({ '@type': 'Person', name: au.name, url: `${siteUrl}/${lang}/yazarlar/${au.slug}` }))
+        : { '@type': 'Person', name: article.author_name || 'Tirendâz' },
       publisher: {
         '@type': 'Organization',
         name: 'Tirendâz Geleneksel Türk Okçuluğu',
         url: siteUrl,
-        logo: { '@type': 'ImageObject', url: 'https://www.tirendaz.com/img/tirendaz_logo.png' },
+        logo: { '@type': 'ImageObject', url: 'https://www.tirendaz.com/images/tirendaz-logo.png' },
       },
     },
     {
@@ -120,19 +165,25 @@ const articleJsonLd = {
 
 <BaseLayout
   lang={lang}
+  contentLang={article.auto_src && !article.auto_hash ? 'tr' : lang}
   title={article.meta_title || `${article.title} | Tirendâz`}
-  description={article.meta_description || article.subtitle}
+  description={metaDescription}
   canonicalPath={`/${lang}/makaleler/${article.slug}`}
   alternateLinks={alternateLinks}
-  ogImage={article.cover_image || 'https://www.tirendaz.com/img/tirendaz_logo.png'}
+  ogImage={article.cover_image || '/images/tirendaz-logo.png'}
   jsonLd={articleJsonLd}
   isArticle={true}
   activeNav="articles"
 >
   <style>
+  .tts-note { margin: 8px 0 0; padding: 8px 10px; border-radius: 6px; background: #fff7e0; border: 1px solid #e8d48a; color: #5a4712; font-family: var(--font-ui); font-size: 12px; line-height: 1.45; }
+  .tts-restart { display: block; width: 100%; margin-top: 6px; padding: 6px 10px; border: 0; background: none; color: var(--ink-muted); font-family: var(--font-ui); font-size: 12px; text-decoration: underline; cursor: pointer; }
+  .tts-restart[hidden] { display: none; }
+  :global(.tts-reading) { background: rgba(201,162,39,.14); box-shadow: -10px 0 0 rgba(201,162,39,.14), 10px 0 0 rgba(201,162,39,.14); border-radius: 4px; transition: background .3s; }
+
     /* EXARC-Style Academic Article Header */
     .article-hero {
-      max-width: var(--container-max);
+      max-width: 1380px; /* okuma sayfası geniş kalır */
       margin: 0 auto;
       padding: 36px 28px 32px;
       display: grid;
@@ -192,31 +243,50 @@ const articleJsonLd = {
     .article-cover-wrap {
       border-radius: var(--radius);
       overflow: hidden;
-      background: #1c201e;
-      aspect-ratio: 16 / 10;
+      background: var(--surface);
       cursor: zoom-in;
       box-shadow: 0 12px 30px rgba(0,0,0,0.09);
+      display: flex;
+      align-items: center;
+      justify-content: center;
     }
-    .article-cover-wrap img { width: 100%; height: 100%; object-fit: cover; display: block; }
+    /* Kapak fotoğrafı kırpılmadan, tamamı görünür */
+    .article-cover-wrap img { width: auto; max-width: 100%; height: auto; max-height: 520px; object-fit: contain; display: block; }
     .article-cover-cap {
+      font-style: italic;
       margin-top: 8px;
       font-family: var(--font-ui);
       font-size: 12.5px;
       color: var(--ink-muted);
     }
 
+    /* Bilgisayar: basık başlık. Kapak kutusu fotoğrafın kendi oranında, yanlarında boşluk kalmaz */
+    @media (min-width: 861px) {
+      .article-hero { grid-template-columns: minmax(0, 1fr) auto; padding: 24px 28px 22px; gap: 44px; align-items: center; }
+      .article-hero h1 { font-size: clamp(28px, 2.9vw, 38px); margin-bottom: 12px; text-wrap: balance; }
+      .academic-meta { gap: 6px; line-height: 1.6; }
+      .academic-meta .pdf-pill-btn { padding: 8px 18px; font-size: 14px; }
+      .article-cover { width: var(--cover-w, 440px); }
+      .article-cover-wrap { box-shadow: 0 8px 22px rgba(0,0,0,0.08); }
+      .article-cover-wrap img { width: 100%; max-height: 300px; }
+      .article-cover-cap { margin-top: 6px; line-height: 1.35; }
+      #exarcGrid { padding-top: 26px; }
+    }
+
     /* EXARC 3-Column Wide Spread */
     .exarc-grid {
-      max-width: 1420px;
+      max-width: 1680px;
       margin: 0 auto;
       padding: 40px 24px 80px;
       display: grid;
-      grid-template-columns: 270px minmax(0, 76ch) 290px;
+      /* Büyük ekranlarda metin sütunu genişler (en fazla 940px) */
+      grid-template-columns: 260px minmax(0, 940px) 280px;
+      justify-content: center;
       gap: 36px;
       align-items: start;
     }
     .exarc-grid.focus-mode {
-      grid-template-columns: minmax(0, 78ch);
+      grid-template-columns: minmax(0, 980px);
       justify-content: center;
     }
     .exarc-grid.focus-mode .margin-col { display: none; }
@@ -239,6 +309,7 @@ const articleJsonLd = {
       padding-bottom: 12px;
       border-bottom: 1px solid var(--border);
     }
+    .progress-inline:last-child, .progress-inline:has(+ .other-langs) { margin-bottom: 0; padding-bottom: 0; border-bottom: 0; }
     .progress-inline-head {
       display: flex;
       justify-content: space-between;
@@ -260,7 +331,7 @@ const articleJsonLd = {
       transition: width 0.12s;
     }
 
-    .toc-box h4 { margin: 0 0 10px; font-size: 13px; color: var(--ink); }
+    .toc-box h4, .toc-box .toc-title { margin: 0 0 10px; font-size: 13px; font-family: var(--font-ui); font-weight: 700; color: var(--ink); }
     .toc-box ul { list-style: none; padding: 0; margin: 0; border-left: 2px solid var(--border); }
     .toc-box li { padding: 5px 0 5px 12px; font-size: 12.5px; }
     .toc-box li a { color: var(--ink-muted); text-decoration: none; }
@@ -312,8 +383,9 @@ const articleJsonLd = {
       overflow: hidden;
       cursor: zoom-in;
     }
-    .margin-photo-card img { width: 100%; height: 185px; object-fit: cover; display: block; }
+    .margin-photo-card img { width: 100%; height: auto; max-height: 340px; object-fit: contain; display: block; background: var(--surface); }
     .margin-photo-cap {
+      font-style: italic;
       padding: 10px 12px;
       font-family: var(--font-ui);
       font-size: 12px;
@@ -321,39 +393,129 @@ const articleJsonLd = {
       color: var(--ink-muted);
     }
 
+    .auto-note { margin: 0 0 18px; font-family: var(--font-ui); font-size: 13px; line-height: 1.5; color: var(--ink-muted); }
+    .article-prose p.list-line { margin: 0 0 8px; }
+    .auto-note a { color: var(--accent); }
+
+    /* Kopyalama koruması: makale sayfasındaki metinler seçilemez (APA künyesi hariç) */
+    .exarc-grid, .article-hero {
+      user-select: none;
+      -webkit-user-select: none;
+      -webkit-touch-callout: none;
+    }
+    .exarc-grid img, .article-hero img { -webkit-user-drag: none; user-drag: none; }
     /* Center Reading Prose (with Copy Protection) */
     .article-prose {
       font-size: var(--reader-size, 18.5px);
-      line-height: 1.8;
+      line-height: 1.65;
+      overflow-wrap: anywhere; /* kaynakçadaki uzun adresler telefonda taşmasın */
       user-select: none;
       -webkit-user-select: none;
     }
+    .article-prose :global(table) { display: block; width: max-content; max-width: 100%; overflow-x: auto; border-collapse: collapse; margin: 22px 0; font-size: .92em; line-height: 1.5; overflow-wrap: normal; }
+    .article-prose :global(th), .article-prose :global(td) { padding: 9px 14px; border: 1px solid var(--border); text-align: left; vertical-align: top; }
+    .article-prose :global(th) { background: var(--surface); font-family: var(--font-ui); font-size: .9em; }
     .article-prose :global(h2) {
       font-family: var(--font-serif);
       font-size: 29px;
-      margin: 34px 0 12px;
+      margin: 26px 0 10px;
       color: var(--accent);
     }
     .article-prose :global(h3) {
       font-family: var(--font-serif);
       font-size: 23px;
-      margin: 26px 0 10px;
+      margin: 20px 0 8px;
     }
-    .article-prose :global(p) { margin: 0 0 20px; }
+    .article-prose :global(p) { margin: 0 0 13px; }
+    /* Dipnot işaretleri: üzerine gelince (mobilde dokununca) dipnot metni görünür */
+    .article-prose :global(.fn-ref) {
+      position: relative;
+      color: var(--accent);
+      font-family: var(--font-ui);
+      font-size: 0.72em;
+      font-weight: 700;
+      vertical-align: super;
+      line-height: 0;
+      cursor: help;
+      padding: 0 1px;
+      border-bottom: 1px dotted var(--accent);
+      outline: none;
+    }
+    .article-prose :global(.video-ext) { margin: -6px 0 22px; font-family: var(--font-ui); font-size: 13px; }
+    .article-prose :global(.fn-ref:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 2px; }
+    .article-prose :global(.fn-tip) {
+      display: none;
+      position: absolute;
+      left: 50%;
+      bottom: calc(100% + 10px);
+      transform: translateX(-50%);
+      width: max-content;
+      max-width: min(380px, 80vw);
+      padding: 10px 13px;
+      background: #2B1216;
+      color: #f3f1ea;
+      border-radius: 8px;
+      box-shadow: 0 10px 28px rgba(0,0,0,0.25);
+      font-family: var(--font-ui);
+      font-size: 13.5px;
+      font-weight: 400;
+      line-height: 1.5;
+      text-align: left;
+      white-space: normal;
+      vertical-align: baseline;
+      z-index: 50;
+      user-select: none;
+    }
+    .article-prose :global(.fn-ref:hover .fn-tip),
+    .article-prose :global(.fn-ref:focus .fn-tip) { display: block; }
     .article-prose :global(.inline-figure) {
-      margin: 28px 0;
+      margin: 20px 0;
       border: 1px solid var(--border);
       border-radius: var(--radius);
       overflow: hidden;
       background: var(--surface);
       cursor: zoom-in;
     }
+    /* Fotoğraflar kırpılmadan, tıklamaya gerek kalmadan tam görünür */
     .article-prose :global(.inline-figure img) {
-      width: 100%;
-      max-height: 420px;
-      object-fit: cover;
+      width: auto;
+      max-width: 100%;
+      height: auto;
+      max-height: 80vh;
+      object-fit: contain;
       display: block;
+      margin: 0 auto;
     }
+    /* Fotoğraf inmeden yeri ayrılır: ölçüler lib/image-size.ts'ten gelir */
+    .article-prose :global(.inline-figure img[width]) { width: min(100%, var(--w), calc(80vh * var(--r))); }
+    /* Eski sitedeki fotoğraf albümleri: küçük resim ızgarası (tıklayınca büyür) */
+    .article-prose :global(.photo-grid) {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+      gap: 8px;
+      margin: 24px 0;
+    }
+    .article-prose :global(.photo-grid p) { display: contents; }
+    .article-prose :global(.photo-grid .inline-figure) { margin: 0; }
+    /* Albümde açıklama fotoğraf büyütülünce görünür; kutular eşit kalır */
+    .article-prose :global(.photo-grid .inline-figure figcaption) { display: none; }
+    .article-prose :global(.photo-grid .inline-figure img) {
+      width: 100%;
+      aspect-ratio: 1 / 1;
+      height: 100%;
+      max-height: none;
+      object-fit: cover;
+    }
+    /* Fotoğraf açıklamaları: hepsi italik (tanıma kuralı: src/lib/captions.ts) */
+    .article-prose :global(.photo-cap) {
+      margin: -10px 0 24px;
+      font-size: 15px;
+      line-height: 1.5;
+      font-style: italic;
+      color: var(--ink-muted);
+    }
+    .article-prose :global(.photo-cap strong) { font-weight: inherit; }
+    .article-prose :global(.inline-figure figcaption > span:first-child) { font-style: italic; }
     .article-prose :global(.inline-figure figcaption) {
       padding: 10px 16px;
       font-family: var(--font-ui);
@@ -364,6 +526,12 @@ const articleJsonLd = {
       gap: 12px;
     }
 
+    .author-email {
+      display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
+      margin-top: 6px; font-family: var(--font-ui); font-size: 13.5px; color: var(--ink-muted);
+    }
+    .author-email a { color: var(--accent); text-decoration: none; }
+    .author-email a:hover { text-decoration: underline; }
     .tldr-box {
       background: var(--surface);
       border-left: 3px solid var(--accent);
@@ -432,13 +600,31 @@ const articleJsonLd = {
     }
 
     @media (max-width: 1120px) {
-      .exarc-grid { grid-template-columns: 1fr; }
+      .exarc-grid { grid-template-columns: minmax(0, 1fr); } /* uzun adresler sayfayı genişletmesin */
       .toc-box { position: static; }
+      /* dar ekranda kenar kartları yandan kayarak gelmesin; yatay kaydırma çubuğu oluşturuyordu */
+      .exarc-callout, .exarc-callout.right { --slide-x: 0px; }
+      /* telefonda sol kenar fotoğrafları yazının önüne yığılmasın, yazıdan sonra gelsin */
+      .exarc-grid > .margin-col:not(.right-col) { display: contents; }
+      .margin-col:not(.right-col) > .exarc-callout:has(.margin-photo-card) { order: 1; }
     }
     @media (max-width: 860px) {
       .article-hero { grid-template-columns: 1fr; padding: 24px 16px; }
     }
+    /* Telefon: uzun adres satırı ve tekrar eden alıntı kartları gizli, boşluklar dar */
+    @media (max-width: 760px) {
+      .article-hero { padding: 18px 14px; gap: 16px; }
+      .meta-line:has(.meta-pid), .exarc-callout:has(.pull-quote-card) { display: none; }
+      .exarc-grid { padding: 16px 14px 48px; gap: 20px; }
+      .margin-col, .margin-col.right-col { gap: 20px; padding-top: 0; }
+      .toc-box { padding: 12px 14px; }
+      .article-prose :global(.photo-grid) { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 5px; }
+    }
   </style>
+
+  {article.status !== 'published' && (
+    <div style="background:#FBF1DC; color:#6D4B12; text-align:center; padding:10px 16px; font:600 14px var(--font-ui);">Önizleme: bu yazı henüz yayında değil, yalnızca siz görüyorsunuz.</div>
+  )}
 
   <!-- EXARC-Style Academic Article Header -->
   <section class="article-hero">
@@ -454,13 +640,13 @@ const articleJsonLd = {
         <div class="meta-line">
           <span class="meta-issue">{article.category}</span>
           <span class="meta-sep">|</span>
-          <strong>{t(lang, 'pubDate')}:</strong> {article.published_at}
+          <strong>{t(lang, 'pubDate')}:</strong> {formatDate(article.published_at, lang)}
           <span class="meta-sep">|</span>
           <span>{article.reading_time_min} {t(lang, 'minRead')}</span>
         </div>
 
         <div id="pdf" style="margin: 6px 0;">
-          <a href={`/api/pdf/${lang}/${article.slug}`} class="pdf-pill-btn">
+          <a href={`/api/pdf/${lang}/${article.slug}?v=2`} class="pdf-pill-btn">
             <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
               <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
               <polyline points="14 2 14 8 20 8"></polyline>
@@ -471,43 +657,45 @@ const articleJsonLd = {
           </a>
         </div>
 
-        {article.author_name && article.author_slug && (
+        {authorList.length > 0 && (
           <div>
             <div class="author-row">
               <strong>{t(lang, 'authorsLabel')}:</strong>
-              <a class="author-link" href={`/${lang}/yazarlar/${article.author_slug}`}>
-                {article.author_name}<sup>1</sup>
-              </a>
-              {article.author_email && (
-                <a
-                  class="author-mail"
-                  href={`mailto:${article.author_email}`}
-                  title={`${t(lang, 'emailAuthor')}: ${article.author_email}`}
-                  aria-label={t(lang, 'emailAuthor')}
-                >
-                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                    <rect x="2" y="4" width="20" height="16" rx="2"></rect>
-                    <path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7"></path>
-                  </svg>
-                </a>
-              )}
+              {authorList.map((au, i) => (
+                <>
+                  {i > 0 && <span aria-hidden="true">{i === authorList.length - 1 ? ' & ' : ', '}</span>}
+                  <a class="author-link" href={`/${lang}/yazarlar/${au.slug}`}>
+                    {au.name}{au.affiliation && <sup>{affiliations.indexOf(au.affiliation) + 1}</sup>}
+                  </a>
+                </>
+              ))}
             </div>
-            {article.author_affiliation && (
-              <div class="author-affil"><sup>1</sup> {article.author_affiliation}</div>
-            )}
+            {authorList.filter((au) => au.email).map((au) => (
+              <div class="author-email">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                  <rect x="2" y="4" width="20" height="16" rx="2"></rect>
+                  <path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7"></path>
+                </svg>
+                <a href={`mailto:${au.email}`} title={`${t(lang, 'emailAuthor')}: ${au.name}`}>{au.email}</a>
+                {authorList.length > 1 && <span class="author-email-name">({au.name})</span>}
+              </div>
+            ))}
+            {affiliations.map((af, i) => (
+              <div class="author-affil"><sup>{i + 1}</sup> {af}</div>
+            ))}
           </div>
         )}
       </div>
     </div>
 
     {article.cover_image && (
-      <div>
+      <div class="article-cover" style={coverWidth ? `--cover-w:${coverWidth}px` : undefined}>
         <div
           class="article-cover-wrap"
           data-lightbox-src={article.cover_image}
           data-lightbox-cap={article.cover_caption || article.title}
         >
-          <img src={article.cover_image} alt={article.title} />
+          <img src={article.cover_image} alt={article.title} fetchpriority="high" decoding="async" width={coverSize?.[0]} height={coverSize?.[1]} />
         </div>
         {article.cover_caption && <div class="article-cover-cap">{article.cover_caption}</div>}
       </div>
@@ -515,7 +703,7 @@ const articleJsonLd = {
   </section>
 
   <!-- EXARC 3-Column Wide Spread -->
-  <div id="exarcGrid" class="exarc-grid" data-article-id={article.id} data-lang={lang} data-reading-time={article.reading_time_min} data-min-left={t(lang, 'minLeft')} data-apa={apaCitation}>
+  <div id="exarcGrid" class="exarc-grid" data-article-id={article.status === 'published' ? article.id : 0} data-lang={lang} data-reading-time={article.reading_time_min} data-min-left={t(lang, 'minLeft')} data-apa={apaCitation}>
     <!-- LEFT MARGIN: Sticky TOC + Compact In-Page Reading Progress + Left Callouts -->
     <aside class="margin-col">
       <div class="toc-box">
@@ -530,9 +718,12 @@ const articleJsonLd = {
           <button type="button" id="ttsBtn" style="margin-top:10px; width:100%; padding:6px 10px; border:1px solid var(--border); border-radius:6px; background:var(--bg); color:var(--ink); font-family:var(--font-ui); font-size:12px; font-weight:600; cursor:pointer;">
             🔊 {t(lang, 'listen')}
           </button>
+          <button type="button" id="ttsRestart" class="tts-restart" hidden>{lang === 'tr' ? '↺ Baştan dinle' : '↺ Start over'}</button>
+          <p id="ttsNote" class="tts-note" hidden></p>
         </div>
 
-        <h4>{t(lang, 'tocTitle')}</h4>
+        {toc.length > 0 && (<>
+        <h2 class="toc-title">{t(lang, 'tocTitle')}</h2>
         <ul>
           {toc.map((item) => (
             <li style={item.level === 3 ? 'padding-left:22px;' : ''}>
@@ -540,9 +731,10 @@ const articleJsonLd = {
             </li>
           ))}
         </ul>
+        </>)}
 
         {siblings.length > 1 && (
-          <div style="margin-top:16px; padding-top:12px; border-top:1px solid var(--border); font-size:12px; color:var(--ink-muted);">
+          <div class="other-langs" style="margin-top:16px; padding-top:12px; border-top:1px solid var(--border); font-size:12px; color:var(--ink-muted);">
             <div style="margin-bottom:6px;">{t(lang, 'otherLangs')}</div>
             <div style="display:flex; gap:6px; flex-wrap:wrap;">
               {siblings.filter((s) => s.lang !== lang).map((s) => (
@@ -564,7 +756,7 @@ const articleJsonLd = {
             </div>
           ) : (
             <div class="margin-photo-card" data-lightbox-src={m.imageUrl} data-lightbox-cap={m.caption || ''}>
-              <img src={m.imageUrl} alt={m.caption || ''} loading="lazy" />
+              <img src={m.imageUrl} alt={m.caption || ''} loading="lazy" decoding="async" />
               {m.caption && <div class="margin-photo-cap">{m.caption}</div>}
             </div>
           )}
@@ -574,11 +766,15 @@ const articleJsonLd = {
 
     <!-- CENTER WIDE READING COLUMN -->
     <article id="articleProse" class="article-prose">
-      {article.tldr && (
+      {article.tldr && needsSummary(article.content_md, article.tldr) && (
         <div class="tldr-box">
           <strong>{t(lang, 'tldrTitle')}</strong>
           {article.tldr}
         </div>
+      )}
+
+      {article.auto_src && (
+        <p class="auto-note">{article.auto_hash ? 'This page was translated automatically from Turkish and may contain mistakes.' : 'The English text of this page is being prepared; the original Turkish is shown below.'}{alternateLinks.tr && <> <a href={alternateLinks.tr} hreflang="tr">Read the original</a></>}{!article.auto_hash && <> · <a href="https://translate.google.com/?sl=tr&tl=en&op=websites" target="_blank" rel="noopener" onclick="this.href='https://translate.google.com/translate?sl=tr&tl=en&u='+encodeURIComponent(location.href)">Translate with Google</a></>}</p>
       )}
 
       <div set:html={renderedHtml} />
@@ -601,7 +797,7 @@ const articleJsonLd = {
             </div>
           ) : (
             <div class="margin-photo-card" data-lightbox-src={m.imageUrl} data-lightbox-cap={m.caption || ''}>
-              <img src={m.imageUrl} alt={m.caption || ''} loading="lazy" />
+              <img src={m.imageUrl} alt={m.caption || ''} loading="lazy" decoding="async" />
               {m.caption && <div class="margin-photo-cap">{m.caption}</div>}
             </div>
           )}
@@ -654,13 +850,21 @@ const articleJsonLd = {
       }
 
       // 3. Bottom-Right Appearance Controls (Font Size & Focus Mode)
+      // Düğmeler sayfanın sonunda (bu betikten sonra) oluşturulduğu için tıklamalar belge düzeyinde yakalanır.
       var size = 18.5;
-      var decBtn = document.getElementById('fontDecBtn');
-      var incBtn = document.getElementById('fontIncBtn');
-      var focusBtn = document.getElementById('focusModeBtn');
-      if (decBtn) decBtn.addEventListener('click', function () { size = Math.max(15, size - 1.5); prose.style.setProperty('--reader-size', size + 'px'); });
-      if (incBtn) incBtn.addEventListener('click', function () { size = Math.min(24, size + 1.5); prose.style.setProperty('--reader-size', size + 'px'); });
-      if (focusBtn) focusBtn.addEventListener('click', function () { grid.classList.toggle('focus-mode'); });
+      try { var saved = parseFloat(localStorage.getItem('tirendaz-reader-size') || ''); if (saved >= 15 && saved <= 24) { size = saved; prose.style.setProperty('--reader-size', size + 'px'); } } catch (e) {}
+      function setSize(v) {
+        size = Math.min(24, Math.max(15, v));
+        prose.style.setProperty('--reader-size', size + 'px');
+        try { localStorage.setItem('tirendaz-reader-size', String(size)); } catch (e) {}
+      }
+      document.addEventListener('click', function (ev) {
+        var btn = ev.target && ev.target.closest ? ev.target.closest('#fontDecBtn, #fontIncBtn, #focusModeBtn') : null;
+        if (!btn) return;
+        if (btn.id === 'fontDecBtn') setSize(size - 1.5);
+        else if (btn.id === 'fontIncBtn') setSize(size + 1.5);
+        else grid.classList.toggle('focus-mode');
+      });
 
       // 4. Copy Protection + Automatic APA 7 Citation + Zero-Width Invisible Watermark
       function encodeZeroWidth(str) {
@@ -671,40 +875,300 @@ const articleJsonLd = {
         }
         return out + '\u200B';
       }
-      prose.addEventListener('contextmenu', function (e) {
-        if (!e.target.closest('.apa-box')) e.preventDefault();
-      });
+      // Makale metni seçilemez, kopyalanamaz, sağ tık ve sürükleme kapalı (APA künyesi ve form alanları hariç)
+      var protectedArea = function (el) {
+        if (!el || !el.closest) return false;
+        if (el.closest('.apa-box, input, textarea, select, [contenteditable="true"]')) return false;
+        return !!el.closest('#exarcGrid, .article-hero');
+      };
+      document.addEventListener('contextmenu', function (e) { if (protectedArea(e.target)) e.preventDefault(); });
+      document.addEventListener('selectstart', function (e) { if (protectedArea(e.target)) e.preventDefault(); });
+      document.addEventListener('dragstart', function (e) { if (protectedArea(e.target)) e.preventDefault(); });
       document.addEventListener('copy', function (e) {
         var sel = window.getSelection();
-        if (!sel || !sel.toString().trim()) return;
-        if (e.target && e.target.closest && e.target.closest('.apa-box')) return;
+        var node = sel && sel.anchorNode ? (sel.anchorNode.nodeType === 1 ? sel.anchorNode : sel.anchorNode.parentElement) : null;
+        if (node && node.closest && node.closest('.apa-box')) return;
+        // Sayfadaki seçim ne olursa olsun makale metni panoya gitmez; yerine kaynak bilgisi yazılır
         e.preventDefault();
         var wm = encodeZeroWidth('TZ:' + (grid.getAttribute('data-article-id') || '0') + ':' + new Date().toISOString().slice(0, 10));
-        var payload = sel.toString() + wm + '\n\nKaynak (APA 7): ' + apaText;
-        if (e.clipboardData) e.clipboardData.setData('text/plain', payload);
+        var note = (grid.getAttribute('data-lang') === 'tr'
+          ? 'Bu içerik Tirendâz’a aittir ve izinsiz kopyalanamaz. Alıntı için kaynak gösterin:'
+          : 'This content belongs to Tirendâz and may not be copied without permission. Please cite the source:');
+        if (e.clipboardData) e.clipboardData.setData('text/plain', note + '\n' + apaText + wm);
       });
 
-      // 4b. Sesli Dinle (Web Speech API)
+      // 4b. Sesli Dinle (Web Speech API) — en iyi yerel sesi seçer, cümle cümle okur
       var ttsBtn = document.getElementById('ttsBtn');
-      var speaking = false;
+      var ttsNote = document.getElementById('ttsNote');
       if (ttsBtn && 'speechSynthesis' in window) {
+        var synth = window.speechSynthesis;
+        var pageLang = (grid && grid.getAttribute('data-lang')) || 'tr';
         var langMap = { tr: 'tr-TR', en: 'en-US', hu: 'hu-HU', pl: 'pl-PL' };
-        ttsBtn.addEventListener('click', function () {
-          if (speaking) {
-            window.speechSynthesis.cancel();
-            speaking = false;
-            ttsBtn.textContent = '🔊 Dinle';
+        var bcp = langMap[pageLang] || 'tr-TR';
+        var labelPlay = ttsBtn.textContent.trim();
+        var labelStop = pageLang === 'tr' ? '⏹ Durdur' : '⏹ Stop';
+        var queue = [], idx = 0, playing = false, current = null, chosenVoice = null;
+
+        function pickVoice() {
+          var base = bcp.slice(0, 2).toLowerCase();
+          var voices = synth.getVoices().filter(function (v) {
+            return (v.lang || '').replace('_', '-').toLowerCase().indexOf(base) === 0;
+          });
+          if (!voices.length) return null;
+          function score(v) {
+            var n = (v.name || '').toLowerCase(), sc = 0;
+            if (/natural|neural|online/.test(n)) sc += 6;
+            if (/google/.test(n)) sc += 4;
+            if (/microsoft/.test(n)) sc += 2;
+            if ((v.lang || '').replace('_', '-').toLowerCase() === bcp.toLowerCase()) sc += 1;
+            if (v.localService === false) sc += 1;
+            return sc;
+          }
+          voices.sort(function (x, y) { return score(y) - score(x); });
+          return voices[0];
+        }
+        chosenVoice = pickVoice();
+        if (typeof synth.onvoiceschanged !== 'undefined') {
+          synth.onvoiceschanged = function () { chosenVoice = pickVoice(); };
+        }
+
+        // Kısaltmalar. AB() Türkçe harfleri tanıyan kelime sınırı kullanır ("5 mızrak" -> "5 metre" olmasın).
+        // Eski Safari (iOS 16.4 öncesi) geriye bakan ifadeyi tanımaz; orada kısaltma açılmaz ama okuma çalışır.
+        function AB(src, flags, open) {
+          try { return new RegExp('(?<![\\p{L}\\d])' + src + (open ? '' : '(?![\\p{L}\\d])'), 'gu' + (flags || '')); }
+          catch (e) { return /$^/; }
+        }
+        function UNIT(src) { return new RegExp('(\\d)\\s?' + src + '(?![\\p{L}\\d])', 'gu'); }
+        var TR_ABBR = [
+          [AB('Prof\\.\\s*Dr\\.'), 'Profesör Doktor'], [AB('Doç\\.\\s*Dr\\.'), 'Doçent Doktor'],
+          [AB('Dr\\.\\s*Öğr\\.\\s*Üyesi'), 'Doktor Öğretim Üyesi'], [AB('Yrd\\.\\s*Doç\\.'), 'Yardımcı Doçent'],
+          [AB('Prof\\.'), 'Profesör'], [AB('Doç\\.'), 'Doçent'], [AB('Dr\\.'), 'Doktor'], [AB('Av\\.'), 'Avukat'], [AB('Hz\\.'), 'Hazreti'],
+          [AB('(?:M\\.\\s?Ö\\.|MÖ)'), 'Milattan Önce'], [AB('(?:M\\.\\s?S\\.|MS)(?=\\s*\\d)'), 'Milattan Sonra'],
+          [AB('vb\\.'), 've benzeri'], [AB('vs\\.'), 'vesaire'], [AB('vd\\.'), 've diğerleri'], [AB('örn\\.', 'i'), 'örneğin'],
+          [AB('bkz?\\.', 'i'), 'bakınız'], [AB('y\\.?\\s?y\\.'), 'yüzyıl'], [AB('çev\\.', 'i'), 'çeviren'], [AB('haz\\.', 'i'), 'hazırlayan'],
+          [AB('s\\.\\s?(?=\\d)', '', true), 'sayfa '],
+          [UNIT('cm'), '$1 santimetre'], [UNIT('mm'), '$1 milimetre'], [UNIT('kg'), '$1 kilogram'], [UNIT('km'), '$1 kilometre'],
+          [UNIT('m'), '$1 metre'], [UNIT('gr?'), '$1 gram'], [UNIT('lbs?'), '$1 libre'], [/(\d)\s?"/g, '$1 inç'],
+          [/%\s?(\d+)/g, 'yüzde $1'], [/(\d)\s?[-–]\s?(\d)/g, '$1 ile $2']
+        ];
+        var EN_ABBR = [[AB('Dr\\.'), 'Doctor'], [AB('Prof\\.'), 'Professor'], [AB('e\\.g\\.', 'i'), 'for example'], [AB('i\\.e\\.', 'i'), 'that is'], [AB('etc\\.', 'i'), 'etcetera'], [UNIT('cm'), '$1 centimeters'], [UNIT('kg'), '$1 kilograms'], [/(\d)\s?[-–]\s?(\d)/g, '$1 to $2']];
+
+        var ONES = ['', 'bir', 'iki', 'üç', 'dört', 'beş', 'altı', 'yedi', 'sekiz', 'dokuz'];
+        var TENS = ['', 'on', 'yirmi', 'otuz', 'kırk', 'elli', 'altmış', 'yetmiş', 'seksen', 'doksan'];
+        function trNumber(n) {
+          var out = [], th = Math.floor(n / 1000), h = Math.floor(n % 1000 / 100), r = n % 100;
+          if (th) out.push(th === 1 ? 'bin' : ONES[th] + ' bin');
+          if (h) out.push(h === 1 ? 'yüz' : ONES[h] + ' yüz');
+          if (Math.floor(r / 10)) out.push(TENS[Math.floor(r / 10)]);
+          if (r % 10) out.push(ONES[r % 10]);
+          return out.join(' ');
+        }
+        var ORD_END = { 'bir': 'birinci', 'iki': 'ikinci', 'üç': 'üçüncü', 'dört': 'dördüncü', 'beş': 'beşinci', 'altı': 'altıncı', 'yedi': 'yedinci', 'sekiz': 'sekizinci', 'dokuz': 'dokuzuncu', 'on': 'onuncu', 'yirmi': 'yirminci', 'otuz': 'otuzuncu', 'kırk': 'kırkıncı', 'elli': 'ellinci', 'altmış': 'altmışıncı', 'yetmiş': 'yetmişinci', 'seksen': 'sekseninci', 'doksan': 'doksanıncı', 'yüz': 'yüzüncü', 'bin': 'bininci' };
+        function trOrdinal(n) {
+          var w = trNumber(n).split(' '), last = w.pop();
+          w.push(ORD_END[last] || last);
+          return w.join(' ');
+        }
+
+        // Parantez ve köşeli parantez içlerini (iç içe olanlar ve [3] gibi dipnot numaraları dahil) çıkarır. Kapanmamış parantez cümle sonuna kadar atlanır.
+        function dropParens(t) {
+          t = t.replace(/^\s*\(?\d{1,3}\)\s*/, '');           // satır başındaki "3)" ya da "(3)" numarası
+          for (var prev = null; prev !== t;) { prev = t; t = t.replace(/\([^()]*\)/g, ' ').replace(/\[[^\[\]]*\]/g, ' '); }
+          return t.replace(/\([^.!?]*/g, ' ').replace(/[()\[\]]/g, ' ');
+        }
+
+        // Metin içindeki köşeli parantezsiz dipnot işaretleri: ¹, "yapılmıştır.3"
+        function dropNoteMarks(t) {
+          return t.replace(/[¹²³⁴⁵⁶⁷⁸⁹⁰]+/g, '')
+                  .replace(/(\p{L}*\p{Ll}{3}[.,;:!?”"’]{1,2})\d{1,3}(?=\s|$)/gu, function (m, w) {
+                    return /^(resim|şekil|foto|fotoğraf|tablo|sayfa|bölüm|madde|image|figure|page|table)[.:]/i.test(w) ? m : w;
+                  });
+        }
+
+        function cleanText(t) {
+          t = dropNoteMarks(dropParens(t));
+          if (pageLang === 'tr') {
+            // "16. yüzyıl" -> "on altıncı yüzyıl" (sıra sayısı; ardından küçük harfle devam ediyorsa)
+            t = t.replace(/\b(\d{1,4})\.(?=\s+[a-zçğıöşüâîû])/g, function (m, d) {
+              var n = parseInt(d, 10); return n > 0 && n < 10000 ? trOrdinal(n) : m;
+            });
+          }
+          t = t.replace(/https?:\/\/\S+/g, ' ')
+               .replace(/[\u200B-\u200D\uFEFF]/g, '')
+               .replace(/[*_#>|•▪►]+/g, ' ')
+               .replace(/(\d)\s*[—–]\s*(?=\d)/g, '$1-')
+               .replace(/\s*[—–]\s*/g, ', ');
+          (pageLang === 'tr' ? TR_ABBR : EN_ABBR).forEach(function (r) { t = t.replace(r[0], r[1]); });
+          // çıkarılan parantezlerden kalan boşluk ve yinelenen noktalama
+          return t.replace(/\s+/g, ' ').replace(/\s+([.,;:!?…])/g, '$1').replace(/([,;:])(?:\s*[,;:])+/g, '$1')
+                  .replace(/[,;:]\s*([.!?])/g, '$1').replace(/^[\s.,;:]+/, '').trim();
+        }
+
+        function splitSentences(t) {
+          var parts = t.match(/[\s\S]+?[.!?…]+["'”’]*(?=\s|$)|[\s\S]+$/g) || [t];
+          var out = [], buf = '';
+          parts.forEach(function (s) {
+            s = s.trim(); if (!s) return;
+            if ((buf + ' ' + s).length < 220) { buf = buf ? buf + ' ' + s : s; }
+            else { if (buf) out.push(buf); buf = s; }
+          });
+          if (buf) out.push(buf);
+          // çok uzun cümleleri virgüllerden böl (Chrome uzun okumaları kesebiliyor)
+          var final = [];
+          out.forEach(function (s) {
+            while (s.length > 260) {
+              var cut = s.lastIndexOf(',', 240); if (cut < 80) cut = s.lastIndexOf(' ', 240);
+              final.push(s.slice(0, cut + 1)); s = s.slice(cut + 1).trim();
+            }
+            if (s) final.push(s);
+          });
+          return final;
+        }
+
+        function buildQueue() {
+          // Yazının sonundaki kaynakça/dipnot bölümü: burada okuma biter. Başlık olabilir ya da tek başına kalın satır.
+          var STOP = /^[\d\s.\-–)]*(kaynakça(lar)?|kaynaklar|dipnot(lar)?|son ?notlar|notlar|referanslar|bibliyografya|yararlanılan kaynaklar|references?|notes|endnotes|bibliography|sources|footnotes|works cited)(\s+(ve|and|&)\s+\S+)?\s*:?\s*$/;
+          var nodes = prose.querySelectorAll('h1, h2, h3, h4, p, li, blockquote');
+          var items = [];
+          // Üzerine gelince açılan dipnot metinleri: aynı metin sayfanın sonunda da listelenir, okunmaz
+          var key = function (x) { return (x || '').toLowerCase().replace(/[^\p{L}\d]+/gu, '').slice(0, 40); };
+          var noteKeys = {};
+          prose.querySelectorAll('.fn-tip').forEach(function (x) { var k = key(x.textContent); if (k.length > 3) noteKeys[k] = true; });
+          for (var i = 0; i < nodes.length; i++) {
+            var el = nodes[i];
+            if (el.closest('figure, figcaption, .auto-note, .photo-cap, .photo-grid, .apa-box, .video-embed, .video-ext, pre, table, nav, .bio-more')) continue;
+            if (el.tagName !== 'LI' && el.tagName !== 'BLOCKQUOTE' && el.closest('li, blockquote')) continue;
+            var c = el.cloneNode(true);
+            c.querySelectorAll('.fn-ref, .fn-tip, .glossary-tip, sup, img, figure, figcaption, iframe, script, style, button').forEach(function (x) { x.remove(); });
+            var raw = (c.textContent || '').trim();
+            if (!raw) continue;
+            var isHead = /^H\d$/.test(el.tagName);
+            var strong = c.querySelector('strong');
+            var boldLine = !isHead && strong && strong.textContent.trim().length >= raw.length - 2;
+            if ((isHead || boldLine || /:$/.test(raw)) && raw.length < 70 && STOP.test(raw.toLocaleLowerCase(pageLang))) break;
+            // Kaynakça başlığı aynı paragrafın içinde bir satırsa: öncesi okunur, sonrası okunmaz
+            var last = false;
+            if (!isHead && raw.indexOf('\n') > -1) {
+              var rows = raw.split('\n');
+              for (var r = 0; r < rows.length; r++) {
+                if (rows[r].trim() && STOP.test(rows[r].trim().toLocaleLowerCase(pageLang))) { raw = rows.slice(0, r).join('\n').trim(); last = true; break; }
+              }
+              if (last && !raw) break;
+            }
+            // dipnot tanımı satırları: "[3] ...", "¹ ...", sonlara doğru "12) ..." / "(12) ..." ya da dipnot kutusundaki metnin aynısı
+            if (/^\s*(\[+\s*\d+\s*\]+|[¹²³⁴⁵⁶⁷⁸⁹⁰]+)/.test(raw)) continue;
+            if (/^\s*\(?\d{1,3}\)\s/.test(raw) && i > nodes.length * 0.6) continue;
+            if (noteKeys[key(raw.replace(/^\s*\(?\d{1,3}[.)]\s*/, ''))]) continue;
+            var t = cleanText(raw);
+            if (t.length < 2) continue;
+            if (/^H\d$/.test(el.tagName) && !/[.!?…:]$/.test(t)) t += '.';
+            splitSentences(t).forEach(function (s) { items.push({ text: s, el: el }); });
+            if (last) break;
+          }
+          return items;
+        }
+
+        function clearMark() {
+          var m = prose.querySelector('.tts-reading');
+          if (m) m.classList.remove('tts-reading');
+        }
+
+        // Kalınan yer: sayfa kapansa da hatırlansın diye tarayıcıda saklanır (cümle sırası + cümledeki kelimenin yeri)
+        var labelResume = pageLang === 'tr' ? '▶ Kaldığın yerden devam et' : '▶ Continue listening';
+        var ttsRestart = document.getElementById('ttsRestart');
+        var ttsKey = 'tz_tts_' + (grid.getAttribute('data-article-id') || '0');
+        var timer = 0, offset = 0, fails = 0; // offset: okunan cümlede gelinen kelimenin yeri
+        function savePlace(i) {
+          try {
+            if (i >= 0 && queue[i]) localStorage.setItem(ttsKey, JSON.stringify({ i: i, o: offset, t: queue[i].text.slice(0, 60) }));
+            else localStorage.removeItem(ttsKey);
+          } catch (e) {}
+        }
+        function readPlace() { // idx ve offset değerlerini kayıttan yükler
+          idx = 0; offset = 0;
+          try {
+            var v = JSON.parse(localStorage.getItem(ttsKey) || 'null');
+            if (!v) return;
+            var same = function (n) { return queue[n] && queue[n].text.slice(0, 60) === v.t; };
+            var at = same(v.i) ? v.i : -1;
+            for (var n = 0; at < 0 && n < queue.length; n++) if (same(n)) at = n; // yazı sonradan değiştiyse
+            if (at < 0) return;
+            idx = at;
+            if (v.o > 0 && v.o < queue[at].text.length - 1) offset = v.o;
+          } catch (e) {}
+        }
+        function showIdle(canResume) {
+          ttsBtn.textContent = canResume ? labelResume : labelPlay;
+          if (ttsRestart) ttsRestart.hidden = !canResume;
+        }
+        function halt() {
+          playing = false; current = null; clearTimeout(timer);
+          synth.cancel(); clearMark();
+        }
+        function pause() { halt(); savePlace(idx); showIdle(true); }
+        function finish() { halt(); idx = 0; offset = 0; savePlace(-1); showIdle(false); }
+
+        function speakNext() {
+          if (!playing) return;
+          if (idx >= queue.length) { finish(); return; }
+          var item = queue[idx];
+          savePlace(idx);
+          var base = offset; // yarıda kalan cümlenin kalan kısmı okunur
+          var u = new SpeechSynthesisUtterance(item.text.slice(base));
+          u.lang = bcp;
+          if (chosenVoice) u.voice = chosenVoice;
+          u.rate = pageLang === 'tr' ? 0.95 : 1;
+          u.pitch = 1;
+          if (!item.el.classList.contains('tts-reading')) {
+            clearMark(); item.el.classList.add('tts-reading');
+          }
+          u.onboundary = function (e) {
+            if (current === u && (!e.name || e.name === 'word')) { offset = base + (e.charIndex || 0); savePlace(idx); }
+          };
+          u.onend = function () { if (current === u) { fails = 0; idx++; offset = 0; speakNext(); } };
+          u.onerror = function (e) {
+            if (!playing || current !== u) return;
+            if (e && (e.error === 'interrupted' || e.error === 'canceled')) return;
+            if (++fails >= 3 || (e && e.error === 'not-allowed')) { pause(); return; } // ses çalışmıyorsa yazıyı atlayıp bitirme
+            idx++; offset = 0; speakNext();
+          };
+          current = u;
+          synth.speak(u);
+        }
+
+        function start(fromStart) {
+          chosenVoice = pickVoice();
+          if (ttsNote) ttsNote.hidden = true;
+          if (!chosenVoice && pageLang === 'tr') {
+            if (ttsNote) {
+              ttsNote.textContent = 'Bu cihazda Türkçe ses bulunamadı; okuma bozuk telaffuzla yapılabilir. En iyi sonuç için Microsoft Edge (doğal Türkçe sesler) ya da Google Chrome kullanın veya cihazınızın ayarlarından Türkçe konuşma sesi yükleyin.';
+              ttsNote.hidden = false;
+            }
             return;
           }
-          var utter = new SpeechSynthesisUtterance((prose.innerText || '').slice(0, 12000));
-          utter.lang = langMap[grid.getAttribute('data-lang') || 'tr'] || 'tr-TR';
-          utter.onend = function () { speaking = false; ttsBtn.textContent = '🔊 Dinle'; };
-          window.speechSynthesis.cancel();
-          window.speechSynthesis.speak(utter);
-          speaking = true;
-          ttsBtn.textContent = '⏹ Durdur';
-        });
-        window.addEventListener('beforeunload', function () { window.speechSynthesis.cancel(); });
+          queue = buildQueue();
+          if (!queue.length) return;
+          fails = 0;
+          if (fromStart) { idx = 0; offset = 0; } else readPlace();
+          playing = true;
+          ttsBtn.textContent = labelStop;
+          if (ttsRestart) ttsRestart.hidden = true;
+          // devam edilecek paragraf ekranda değilse oraya kaydır
+          var box = queue[idx].el.getBoundingClientRect();
+          if (idx > 0 && (box.bottom < 80 || box.top > window.innerHeight - 40)) {
+            var top = box.top + window.scrollY - 140;
+            window.scrollTo({ top: Math.max(0, top), behavior: 'smooth' });
+          }
+          synth.cancel();
+          clearTimeout(timer);
+          timer = setTimeout(speakNext, 60);
+        }
+        ttsBtn.addEventListener('click', function () { if (playing) pause(); else start(false); });
+        if (ttsRestart) ttsRestart.addEventListener('click', function () { start(true); });
+        try { showIdle(!!localStorage.getItem(ttsKey)); } catch (e) {}
+        window.addEventListener('beforeunload', function () { synth.cancel(); });
+      } else if (ttsBtn) {
+        ttsBtn.hidden = true;
       }
 
       // 4c. Kaldığın Yerden Devam Et (Resume Reading)
@@ -715,7 +1179,7 @@ const articleJsonLd = {
           var toast = document.createElement('button');
           toast.type = 'button';
           toast.textContent = 'Kaldığınız yerden devam edin (%' + savedPct + ')';
-          toast.style.cssText = 'position:fixed; bottom:20px; left:20px; z-index:150; background:#1E4D3B; color:#fff; border:none; padding:10px 16px; border-radius:99px; font-family:var(--font-ui); font-size:13px; font-weight:600; cursor:pointer; box-shadow:0 8px 24px rgba(0,0,0,0.2);';
+          toast.style.cssText = 'position:fixed; bottom:20px; left:20px; z-index:150; background:#7E2226; color:#fff; border:none; padding:10px 16px; border-radius:99px; font-family:var(--font-ui); font-size:13px; font-weight:600; cursor:pointer; box-shadow:0 8px 24px rgba(0,0,0,0.2);';
           toast.addEventListener('click', function () {
             var max = document.documentElement.scrollHeight - window.innerHeight;
             window.scrollTo({ top: Math.round((savedPct / 100) * max), behavior: 'smooth' });
@@ -759,6 +1223,16 @@ const articleJsonLd = {
       }
       setTimeout(sendTrack, 2500);
       window.addEventListener('pagehide', sendTrack);
+    })();
+  
+    // iPhone fotoğrafı ancak ekrana girerken indiriyor; bir iki ekran önceden başlatılır
+    (function () {
+      var lazy = document.querySelectorAll('#articleProse img[loading="lazy"], .margin-photo-card img[loading="lazy"]');
+      if (!('IntersectionObserver' in window)) return;
+      var io = new IntersectionObserver(function (list) {
+        list.forEach(function (e) { if (e.isIntersecting) { e.target.loading = 'eager'; io.unobserve(e.target); } });
+      }, { rootMargin: '1800px 0px' });
+      lazy.forEach(function (img) { io.observe(img); });
     })();
   </script>
 </BaseLayout>

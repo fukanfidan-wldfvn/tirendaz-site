@@ -1,0 +1,434 @@
+---
+import fs from 'node:fs';
+import path from 'node:path';
+import type { Lang } from '../i18n/translations';
+import { MUSEUM } from '../lib/museum.mjs';
+import BowAnatomyPhoto from './BowAnatomyPhoto.astro';
+
+interface Props { lang: Lang }
+const { lang } = Astro.props;
+const tr = lang === 'tr';
+const L = tr
+  ? { title: 'Müzelerden Türk okçuluğu izleri', sub: 'Tezhipli yaylar, sadaklar, tirkeşler, oklar ve zihgîrler. Kendi çektiğimiz fotoğraflar ve dünya müzelerinden seçmeler.', tabM: 'Müze vitrini', tabA: 'Yayın anatomisi', prev: 'Önceki parça', next: 'Sonraki parça', pause: 'Durdur', play: 'Oynat', src: 'Kaynak ve lisans', date: 'Dönem', place: 'Yer', source: 'Kaynak', read: 'Makaleyi oku', view: 'Farklı açı', zoom: 'Fotoğrafı büyüt', close: 'Kapat', hint: 'Yakınlaştırmak için fotoğrafa tıklayın' }
+  : { title: 'Traces of Turkish archery in museums', sub: 'Illuminated bows, quivers, arrows and archer’s rings: our own photographs and a selection from museums around the world.', tabM: 'Museum showcase', tabA: 'Anatomy of the bow', prev: 'Previous piece', next: 'Next piece', pause: 'Pause', play: 'Play', src: 'Source and licence', date: 'Period', place: 'Location', source: 'Source', read: 'Read the article (in Turkish)', view: 'Another angle', zoom: 'Enlarge the photo', close: 'Close', hint: 'Click the photo to zoom in' };
+
+// Fotoğraf bilgisayara/sunucuya indirildiyse yerel dosya, indirilmediyse kaynak adresi kullanılır
+const local = (f: string) => ['public', 'dist/client'].some((d) => fs.existsSync(path.resolve(process.cwd(), d, 'images', 'muze', f)));
+const items = MUSEUM.map((p) => ({ ...p, img: !p.url || local(p.file) ? `/images/muze/${p.file}` : p.url, c: tr ? p.tr : p.en }));
+---
+
+<div class="mz" id="mzRoot">
+  <style>
+    .mz-top { padding-bottom: 0; }
+    .mz-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 20px 32px; flex-wrap: wrap; margin-bottom: 12px; }
+    .mz-head h2 { font-family: var(--font-serif); font-size: clamp(25px, 2vw, 28px); line-height: 1.15; margin: 0 0 6px; color: var(--ink); }
+    .mz-head p { margin: 0; font-size: 15.5px; line-height: 1.45; color: var(--ink-muted); }
+    .mz-tabs { display: flex; gap: 4px; padding: 4px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); }
+    .mz-tabs button { min-height: 42px; padding: 0 18px; border: 0; border-radius: 7px; background: none; color: var(--ink-muted); font: 600 14.5px var(--font-ui); cursor: pointer; }
+    .mz-tabs button[aria-selected='true'] { background: var(--accent); color: #fff; }
+
+    .mz-panel { padding-top: 0; padding-bottom: 30px; }
+    .mz-card { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr); border: 1px solid var(--border); border-radius: 14px; overflow: hidden; background: var(--surface); color: var(--ink); }
+    .mz-stage { position: relative; width: 100%; align-self: stretch; aspect-ratio: 16 / 9; background: #fff; overflow: hidden; touch-action: pan-y; }
+    .mz-slide { position: absolute; inset: 0; margin: 0; opacity: 0; visibility: hidden; cursor: zoom-in; }
+    .mz-slide.on { z-index: 2; opacity: 1; visibility: visible; transition: opacity .55s ease; }
+    .mz-slide.out { z-index: 1; opacity: 0; visibility: visible; transition: opacity .5s ease; }
+    /* geçiş: gelen parça yana kayarak ve hafifçe büyüyerek yerine oturur, giden ters yöne çekilir */
+    .mz-slide > img { transform: translate3d(calc(var(--d, 1) * 9%), 0, 0) scale(.94); }
+    .mz-slide[data-fit='cover'] > img { transform: scale(1.08); }
+    .mz-slide.on > img { transform: none; transition: transform .95s cubic-bezier(.16, 1, .3, 1); }
+    .mz-slide.out > img { transform: translate3d(calc(var(--d, 1) * -7%), 0, 0) scale(.97); transition: transform .6s cubic-bezier(.4, 0, .2, 1); }
+    .mz-slide[data-fit='cover'].out > img { transform: scale(1.03); }
+    .mz-slide > img { width: 100%; height: 100%; display: block; object-fit: contain; }
+    .mz-slide[data-fit='cover'] > img { object-fit: cover; }
+    /* whole: fotoğrafın tamamı görünür, iki yanı kendi bulanık haliyle dolar */
+    .mz-slide[data-fit='whole']::before { content: ''; position: absolute; inset: -30px; background: var(--img) center / cover; filter: blur(22px) brightness(.62); }
+    .mz-slide[data-fit='whole'] > img { position: relative; }
+    .mz-slide.has-views > img { box-sizing: border-box; padding: 0 92px; }
+    .mz-views { position: absolute; z-index: 1; left: 16px; top: 50%; transform: translateY(-50%); display: grid; gap: 8px; }
+    .mz-views button { width: 64px; height: 64px; padding: 5px; border: 1px solid #DED9D4; border-radius: 9px; background: #fff; cursor: pointer; transition: border-color .15s ease; }
+    .mz-views button:hover { border-color: #7E2226; }
+    .mz-views button.on { border-color: #7E2226; box-shadow: inset 0 0 0 1px #7E2226; }
+    .mz-views img { width: 100%; height: 100%; display: block; object-fit: contain; }
+
+    .mz-side { display: flex; flex-direction: column; padding: 22px 26px 14px; min-width: 0; }
+    .mz-texts { display: grid; flex: 1; }
+    .mz-text { grid-area: 1 / 1; display: flex; flex-direction: column; min-width: 0; opacity: 0; visibility: hidden; }
+    .mz-text.on { opacity: 1; visibility: visible; }
+    .mz-text.on > * { animation: mzUp .65s cubic-bezier(.16, 1, .3, 1) both; }
+    .mz-text.on > :nth-child(2) { animation-delay: .07s; }
+    .mz-text.on > :nth-child(3) { animation-delay: .14s; }
+    .mz-text.on > :nth-child(4) { animation-delay: .2s; }
+    @keyframes mzUp { from { opacity: 0; transform: translateY(16px); } to { opacity: 1; transform: none; } }
+
+    .mz-zoom { position: absolute; z-index: 3; right: 14px; top: 14px; width: 44px; height: 44px; display: grid; place-items: center; border: 1px solid #DED9D4; border-radius: 10px; background: rgba(255,255,255,.92); color: #7E2226; cursor: pointer; }
+    .mz-zoom:hover { border-color: #7E2226; }
+    .mz-box { width: calc(100vw / var(--site-zoom, 1)); height: calc(100dvh / var(--site-zoom, 1)); max-width: none; max-height: none; margin: 0; padding: 0; border: 0; background: #fff; color: #1D2124; overflow: hidden; }
+    .mz-box[open] { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; animation: mzOpen .32s cubic-bezier(.16, 1, .3, 1); }
+    @keyframes mzOpen { from { opacity: 0; transform: scale(.97); } to { opacity: 1; transform: none; } }
+    .mz-boxhead { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 14px 20px 10px; }
+    .mz-boxhead strong { font-family: var(--font-serif); font-size: clamp(20px, 2vw, 28px); line-height: 1.2; }
+    .mz-box button { color: #1D2124; }
+    .mz-round { width: 48px; height: 48px; flex: none; display: grid; place-items: center; border: 1px solid #DED9D4; border-radius: 12px; background: #fff; cursor: pointer; }
+    .mz-round:hover { border-color: #7E2226; }
+    .mz-boxstage { position: relative; overflow: hidden; touch-action: none; cursor: zoom-in; }
+    .mz-boxstage.zoomed { cursor: zoom-out; }
+    .mz-boxstage img { width: 100%; height: 100%; display: block; box-sizing: border-box; padding: 0 84px; object-fit: contain; transition: transform .35s cubic-bezier(.16, 1, .3, 1); }
+    .mz-boxstage .mz-round { position: absolute; z-index: 1; top: 50%; margin-top: -24px; }
+    .mz-boxstage #mzBoxPrev { left: 18px; }
+    .mz-boxstage #mzBoxNext { right: 18px; }
+    .mz-boxfoot { display: flex; align-items: center; justify-content: center; gap: 10px; min-height: 84px; padding: 10px 20px 14px; font: 14px/1.4 var(--font-ui); color: #525B63; }
+    .mz-boxfoot .mz-views { position: static; transform: none; display: flex; }
+    .mz-text h3 { font-family: var(--font-serif); font-size: clamp(23px, 1.9vw, 28px); line-height: 1.14; letter-spacing: -.01em; margin: 0; color: var(--ink); text-wrap: balance; }
+    .mz-text p { font-size: 15.5px; line-height: 1.5; margin: 10px 0 0; color: var(--ink-muted); }
+    .mz-more { align-self: flex-start; margin-top: 12px; padding: 4px 0; font: 600 14.5px var(--font-ui); color: var(--accent); text-decoration: underline; text-underline-offset: 4px; text-decoration-thickness: 1px; }
+    .mz-meta { margin: auto 0 0; padding-top: 14px; font: 13.5px/1.4 var(--font-ui); }
+    .mz-meta div { display: grid; grid-template-columns: 76px minmax(0, 1fr); gap: 12px; padding: 7px 0; border-top: 1px solid var(--border); }
+    .mz-meta dt { color: var(--ink-muted); }
+    .mz-meta dd { margin: 0; font-weight: 600; color: var(--ink); overflow-wrap: anywhere; }
+    .mz-meta a { color: var(--accent); }
+
+    .mz-nav { display: flex; align-items: center; gap: 4px; margin-top: 4px; }
+    .mz-nav button { width: 44px; height: 44px; flex: none; display: grid; place-items: center; border: 0; border-radius: 10px; background: none; color: var(--ink); cursor: pointer; transition: background .15s ease; }
+    .mz-nav button:hover { background: color-mix(in srgb, var(--accent) 12%, transparent); }
+    .mz-bar { flex: 1; height: 3px; margin: 0 14px 0 0; border-radius: 3px; background: var(--border); overflow: hidden; }
+    .mz-bar span { display: block; height: 100%; border-radius: 3px; background: var(--accent); transform-origin: left; transition: transform .45s ease; }
+    .mz-count { margin-right: 6px; font: 600 14px var(--font-ui); color: var(--ink-muted); font-variant-numeric: tabular-nums; }
+    .mz-pause .i-play, .mz-pause.off .i-pause { display: none; }
+    .mz-pause.off .i-play { display: block; }
+
+    /* alt şerit: bütün parçalar tek sırada, kesilmeden; seçili olan genişler */
+    .mz-thumbs { display: flex; gap: 8px; margin-top: 8px; padding: 4px 0 6px; }
+    .mz-thumbs button { position: relative; flex: 1 1 0; min-width: 0; height: 62px; padding: 0; border: 0; border-radius: 12px; overflow: hidden; background: #fff; box-shadow: 0 0 0 1px var(--border); cursor: pointer; transition: flex-grow .55s cubic-bezier(.16, 1, .3, 1), box-shadow .2s ease, transform .2s ease; }
+    .mz-thumbs button:hover { transform: translateY(-3px); box-shadow: 0 0 0 1px var(--accent), 0 6px 14px rgba(0, 0, 0, .14); }
+    .mz-thumbs button.on { flex-grow: 2.1; transform: none; box-shadow: 0 0 0 2px var(--accent); }
+    .mz-thumbs img { width: 100%; height: 100%; box-sizing: border-box; padding: 7px; object-fit: contain; display: block; }
+    .mz-thumbs button:is([data-fit='cover'], [data-fit='whole']) img { padding: 0; object-fit: cover; }
+    .mz-thumbs i { position: absolute; left: 0; bottom: 0; width: 100%; height: 4px; background: var(--accent); transform: scaleX(0); transform-origin: left; }
+    .mz-thumbs.run button.on i { animation: mzFill 6.5s linear forwards; }
+    @keyframes mzFill { to { transform: scaleX(1); } }
+    .mz button:focus-visible, .mz a:focus-visible { outline: 3px solid #c9a227; outline-offset: 2px; }
+
+    /* Bilgisayar: basık kart. Yüksekliği yazı sütunu belirler, fotoğraf ona uyar */
+    /* müze bölümü de üstteki makale gibi açık gri bir çerçevenin içindedir */
+    @media (min-width: 761px) {
+      .mz { width: calc(100% - 56px); max-width: calc(var(--container-max) - 56px); margin: 0 auto 32px; border: 1px solid var(--border); border-radius: 16px; background: color-mix(in srgb, var(--surface) 95%, #6b5a2e); }
+      .mz :global(.wide-container) { max-width: none; padding-left: 20px; padding-right: 20px; }
+      .mz-top { padding-top: 18px; }
+      .mz :global(section.wide-container) { padding-top: 0 !important; padding-bottom: 20px !important; }
+      .mz-head { margin-bottom: 14px; }
+      /* sekmeler: yuvanın içinde kayan yeşil düğme */
+      .mz-tabs { position: relative; display: grid; grid-template-columns: 1fr 1fr; gap: 0; padding: 4px; border: 0; border-radius: 99px; background: color-mix(in srgb, var(--ink) 9%, transparent); }
+      .mz-tabs::before { content: ''; position: absolute; left: 4px; top: 4px; bottom: 4px; width: calc(50% - 4px); border-radius: 99px; background: var(--accent); box-shadow: 0 1px 4px rgba(0, 0, 0, .16); transition: transform .35s cubic-bezier(.16, 1, .3, 1); }
+      .mz-tabs:has(button:last-child[aria-selected='true'])::before { transform: translateX(100%); }
+      .mz-tabs button { position: relative; min-height: 38px; padding: 0 20px; border-radius: 99px; transition: color .2s ease; }
+      .mz-tabs button:hover { color: var(--ink); }
+      .mz-tabs button[aria-selected='true'] { background: none; color: #fff; }
+      /* tek krem: fotoğraf beyaz bir kart, yazı doğrudan çerçevenin üzerinde (üstteki makale kartı gibi) */
+      .mz-card, .mz :global(.bowph-card) { border: 0; border-radius: 0; background: none; overflow: visible; }
+      .mz-stage, .mz :global(.bowph-figure) { border: 0; border-radius: 12px; box-shadow: 0 0 0 1px var(--border), 0 6px 18px rgba(34,20,22, .06); }
+      .mz-side, .mz :global(.bowph-info) { background: none; }
+      .mz :global(.bowph-chip:not(.active)), .mz :global(.bowph-detail) { background: var(--bg); }
+      .mz-bar span, .mz-thumbs i { background: var(--accent-2); }
+      .mz-thumbs { margin-top: 12px; }
+      .mz-thumbs button { opacity: .78; transition: flex-grow .55s cubic-bezier(.16, 1, .3, 1), opacity .2s ease, box-shadow .2s ease, transform .2s ease; }
+      .mz-thumbs button:hover, .mz-thumbs button:focus-visible { opacity: 1; }
+      .mz-thumbs button.on { opacity: 1; box-shadow: 0 0 0 2px var(--accent-2); }
+    }
+    @media (min-width: 961px) {
+      .mz-stage { aspect-ratio: auto; min-height: 336px; }
+      /* whole: alan fotoğrafın kendi oranına (16:10) daralır; kırpma, boşluk ve bulanık kenar olmaz */
+      .mz-card { grid-template-columns: calc(61.5% + 0px) minmax(0, 1fr); transition: grid-template-columns .55s cubic-bezier(.16, 1, .3, 1); }
+      .mz-card:has(.mz-slide.on[data-fit='whole']) { grid-template-columns: calc(0% + 538px) minmax(0, 1fr); }
+      .mz-slide[data-fit='whole']::before { display: none; }
+      .mz-slide[data-fit='whole'] > img { object-fit: cover; }
+      .mz-side { padding: 6px 4px 0 28px; }
+      .mz-text h3 { font-size: 22px; }
+      .mz-text p { margin-top: 6px; font-size: 14.5px; line-height: 1.42; }
+      .mz-more { margin-top: 4px; padding: 2px 0; font-size: 13.5px; }
+      .mz-meta { padding-top: 8px; font-size: 12.5px; line-height: 1.32; }
+      .mz-meta div { padding: 4px 0; }
+      .mz-nav { margin-top: 0; }
+      .mz-nav button { height: 36px; }
+      .mz-thumbs button { height: 54px; }
+      .mz-panel { padding-bottom: 14px; }
+    }
+    @media (max-width: 960px) {
+      .mz-card { grid-template-columns: 1fr; }
+      /* yükseklik padding ile verilir: Safari, sekme değişince en-boy oranlı kutunun yüksekliğini 0 yapabiliyor */
+      .mz-stage { aspect-ratio: auto; align-self: start; height: 0; padding-top: 75%; }
+      .mz-side { padding: 22px 20px 20px; }
+    }
+    @media (max-width: 600px) {
+      .mz-tabs { width: 100%; }
+      .mz-tabs button { flex: 1; padding: 0 8px; }
+      .mz-thumbs { margin-inline: -4px; padding-inline: 4px; overflow-x: auto; scrollbar-width: none; }
+      .mz-thumbs::-webkit-scrollbar { display: none; }
+      .mz-thumbs button { flex: 0 0 60px; height: 60px; }
+      .mz-thumbs button.on { flex-basis: 92px; }
+      .mz-text p { font-size: 16.5px; }
+      .mz-slide.has-views > img { padding: 0 10px 0 62px; }
+      .mz-views { left: 10px; gap: 6px; }
+      .mz-boxstage img { padding: 0 8px; }
+      .mz-boxstage .mz-round { top: auto; bottom: 8px; margin: 0; }
+      .mz-views button { width: 48px; height: 48px; padding: 3px; }
+    }
+    /* Telefon: kart alttan üstten kısa. Yer, en uzun açıklamaya göre ayrılır; uzun açıklama iki satırda kesilir, dokununca tamamı açılır. */
+    @media (max-width: 760px) {
+      /* koyu yeşil şerit: üstteki makaleden ve alttaki "En Yeniler"den açıkça ayrılır */
+      .mz { margin-top: 14px; background: linear-gradient(170deg, #54191F 0%, #34131A 100%); }
+      .mz-top { padding-top: 20px !important; }
+      .mz-head { margin-bottom: 4px; }
+      .mz-head h2 { color: #fff; }
+      .mz-head p { color: #E8DEDA; }
+      .mz-tabs { background: rgba(255, 255, 255, .1); border-color: rgba(255, 255, 255, .2); }
+      .mz-tabs button { color: #F5EFEC; }
+      .mz-tabs button[aria-selected='true'] { background: #f7f5ee; color: #7E2226; }
+      .mz-card { border-color: transparent; }
+      .mz-thumbs button { box-shadow: none; }
+      .mz-thumbs button.on { box-shadow: 0 0 0 2px #d9b64a; }
+      .mz-stage { padding-top: 44%; }
+      .mz-zoom { right: 10px; top: 10px; width: 40px; height: 40px; }
+      .mz-side { padding: 9px 14px 2px; }
+      .mz-text h3 { font-size: 18px; }
+      .mz-text p { margin-top: 3px; font-size: 14px; line-height: 1.4; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+      .mz-text.open p { display: block; }
+      .mz-meta dd { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+      .mz-text.open .mz-meta dd { white-space: normal; }
+      .mz-more { margin-top: 2px; padding: 2px 0; font-size: 13px; }
+      .mz-meta { padding-top: 6px; font-size: 12px; line-height: 1.3; }
+      .mz-meta div { grid-template-columns: 58px minmax(0, 1fr); padding: 3px 0; }
+      .mz-nav { margin-top: 0; }
+      .mz-nav button { height: 38px; }
+      .mz-thumbs button { height: 52px; flex-basis: 52px; }
+      .mz-thumbs button.on { flex-basis: 80px; }
+      .mz-panel { padding-bottom: 18px; }
+    }
+    @media (prefers-reduced-motion: reduce) { .mz-slide, .mz-slide > img, .mz-slide.on > img, .mz-slide.out > img, .mz-bar span, .mz-boxstage img { transition: none; transform: none; } .mz-text.on > *, .mz-box[open], .mz-thumbs i { animation: none !important; } .mz-thumbs button { transition: none; } }
+  </style>
+
+  <div class="wide-container mz-top">
+    <div class="mz-head">
+      <div>
+        <h2>{L.title}</h2>
+        <p>{L.sub}</p>
+      </div>
+      <div class="mz-tabs" role="tablist">
+        <button type="button" role="tab" id="mzTabM" aria-controls="mzPanelM" aria-selected="true">{L.tabM}</button>
+        <button type="button" role="tab" id="mzTabA" aria-controls="mzPanelA" aria-selected="false" tabindex="-1">{L.tabA}</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="wide-container mz-panel" id="mzPanelM" role="tabpanel" aria-labelledby="mzTabM">
+    <div class="mz-card" id="mzCard">
+      <div class="mz-stage" id="mzStage">
+        {items.map((p, i) => (
+          <figure class={`mz-slide ${i === 0 ? 'on' : ''} ${p.views ? 'has-views' : ''}`} data-fit={p.fit} style={p.fit === 'whole' ? `overflow:hidden; --img:url("${p.img}")` : p.bg ? `background:${p.bg}` : undefined}>
+            <img src={p.img} style={p.pos ? `object-position:${p.pos}` : undefined} alt={[p.c.t, p.c.m].filter(Boolean).join(', ')} loading="lazy" decoding="async" draggable="false" />
+            {p.views && (
+              <div class="mz-views">
+                {[p.img, ...p.views.map((f) => `/images/muze/${f}`)].map((v, k) => (
+                  <button type="button" class={k === 0 ? 'on' : ''} data-src={v} aria-label={`${L.view} ${k + 1}`} aria-pressed={k === 0 ? 'true' : 'false'}><img src={v} alt="" loading="lazy" decoding="async" draggable="false" /></button>
+                ))}
+              </div>
+            )}
+          </figure>
+        ))}
+        <button type="button" class="mz-zoom" id="mzZoom" aria-label={L.zoom} title={L.zoom}><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 4h6v6M20 4l-7 7M10 20H4v-6M4 20l7-7"></path></svg></button>
+      </div>
+      <div class="mz-side">
+        <div class="mz-texts">
+          {items.map((p, i) => (
+            <div class={`mz-text ${i === 0 ? 'on' : ''}`}>
+              <h3>{p.c.t}</h3>
+              <p>{p.c.x}</p>
+              {p.article && <a class="mz-more" href={`/${lang}/makaleler/${p.article}`}>{L.read}</a>}
+              <dl class="mz-meta">
+                {p.c.d && <div><dt>{L.date}</dt><dd>{p.c.d}</dd></div>}
+                {p.c.m && <div><dt>{L.place}</dt><dd>{p.c.m}</dd></div>}
+                {!p.own && <div><dt>{L.source}</dt><dd>{p.src ? <a href={p.src} target="_blank" rel="noopener" title={L.src}>{p.credit}</a> : p.credit}{p.edited && (tr ? ' (arka plan silindi)' : ' (background removed)')}</dd></div>}
+              </dl>
+            </div>
+          ))}
+        </div>
+        <div class="mz-nav">
+          <div class="mz-bar" aria-hidden="true"><span id="mzBar" style={`transform:scaleX(${1 / items.length})`}></span></div>
+          <span class="mz-count"><span id="mzNow">1</span> / {items.length}</span>
+          <button type="button" id="mzPrev" aria-label={L.prev}><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 5-7 7 7 7"></path></svg></button>
+          <button type="button" id="mzNext" aria-label={L.next}><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 5 7 7-7 7"></path></svg></button>
+          <button type="button" id="mzPause" class="mz-pause" aria-label={L.pause} data-pause={L.pause} data-play={L.play}>
+            <svg class="i-pause" width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7 5h4v14H7zM13 5h4v14h-4z"></path></svg>
+            <svg class="i-play" width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5v14l11-7z"></path></svg>
+          </button>
+        </div>
+      </div>
+    </div>
+    <div class="mz-thumbs">
+      {items.map((p, i) => <button type="button" class={i === 0 ? 'on' : ''} aria-label={p.c.t} title={p.c.t} data-fit={p.fit}><i aria-hidden="true"></i><img src={p.img} alt="" loading="lazy" decoding="async" style={p.pos ? `object-position:${p.pos}` : undefined} /></button>)}
+    </div>
+  </div>
+
+  <dialog class="mz-box" id="mzBox" aria-labelledby="mzBoxTitle">
+    <div class="mz-boxhead">
+      <strong id="mzBoxTitle"></strong>
+      <button type="button" class="mz-round" id="mzBoxClose" aria-label={L.close}><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"></path></svg></button>
+    </div>
+    <div class="mz-boxstage" id="mzBoxStage">
+      <img id="mzBoxImg" alt="" draggable="false" />
+      <button type="button" class="mz-round" id="mzBoxPrev" aria-label={L.prev}><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 5-7 7 7 7"></path></svg></button>
+      <button type="button" class="mz-round" id="mzBoxNext" aria-label={L.next}><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 5 7 7-7 7"></path></svg></button>
+    </div>
+    <div class="mz-boxfoot" id="mzBoxFoot" data-hint={L.hint}></div>
+  </dialog>
+
+  <div id="mzPanelA" role="tabpanel" aria-labelledby="mzTabA" hidden>
+    <BowAnatomyPhoto lang={lang} />
+  </div>
+
+  <script is:inline>
+    (function () {
+      var root = document.getElementById('mzRoot'); if (!root) return;
+      var $ = function (id) { return document.getElementById(id); };
+      var slides = root.querySelectorAll('.mz-slide'), texts = root.querySelectorAll('.mz-text'), thumbs = root.querySelectorAll('.mz-thumbs button');
+      var n = slides.length, at = 0, timer = 0, seen = false, hover = false;
+      var playing = !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      var pauseBtn = $('mzPause'), card = $('mzCard'), stage = $('mzStage');
+
+      var calm = window.matchMedia('(prefers-reduced-motion: reduce)').matches, outT = 0;
+      function show(i) {
+        var old = at, next = (i + n) % n;
+        slides[next].querySelector('img').loading = 'eager';
+        if (next !== old) {
+          stage.style.setProperty('--d', i >= old ? 1 : -1);
+          slides.forEach(function (el) { el.classList.remove('out'); });
+          void stage.offsetWidth; // yön, geçiş başlamadan yerleşsin
+          slides[old].classList.add('out');
+          clearTimeout(outT); outT = setTimeout(function () { slides[old].classList.remove('out'); }, 650);
+        }
+        texts.forEach(function (t) { t.classList.remove('open'); });
+        at = next;
+        [slides, texts, thumbs].forEach(function (g) { g.forEach(function (el, k) { el.classList.toggle('on', k === at); }); });
+        $('mzNow').textContent = at + 1;
+        $('mzBar').style.transform = 'scaleX(' + (at + 1) / n + ')';
+        var row = thumbs[at].parentNode, tb = thumbs[at]; // seçili küçük resim şeritte görünür kalsın (sayfa kaymaz)
+        row.scrollTo({ left: tb.offsetLeft - row.offsetLeft - (row.clientWidth - tb.clientWidth) / 2, behavior: 'smooth' });
+        slides[(at + 1) % n].querySelector('img').loading = 'eager'; // sıradakini önceden yükle
+      }
+      function plan() {
+        clearTimeout(timer);
+        var strip = thumbs[0].parentNode; strip.classList.remove('run');
+        if (playing && seen && !hover && !$('mzPanelM').hidden && !document.hidden) { void strip.offsetWidth; strip.classList.add('run'); timer = setTimeout(function () { show(at + 1); plan(); }, 6500); }
+      }
+      function setPlaying(v) {
+        playing = v;
+        pauseBtn.classList.toggle('off', !v);
+        pauseBtn.setAttribute('aria-label', pauseBtn.getAttribute(v ? 'data-pause' : 'data-play'));
+        plan();
+      }
+      function go(i) { show(i); setPlaying(false); } // ziyaretçi elle gezmeye başlayınca otomatik geçiş durur
+      $('mzPrev').addEventListener('click', function () { go(at - 1); });
+      $('mzNext').addEventListener('click', function () { go(at + 1); });
+      // telefonda kısaltılmış açıklama: dokununca tamamı açılır
+      texts.forEach(function (t) {
+        t.addEventListener('click', function (e) {
+          if (e.target.closest('a') || !window.matchMedia('(max-width: 760px)').matches) return;
+          t.classList.toggle('open');
+          if (t.classList.contains('open')) setPlaying(false);
+        });
+      });
+      thumbs.forEach(function (b, k) { b.addEventListener('click', function () { go(k); }); });
+      // resmi yumuşak geçişle değiştirir (yeni resim hazır olmadan eskisi kaybolmaz)
+      function swap(img, src) {
+        var pre = new Image(); pre.src = src;
+        var put = function () {
+          img.src = src;
+          if (!calm && img.animate) img.animate([{ opacity: 0, transform: 'scale(.93)' }, { opacity: 1, transform: 'none' }], { duration: 480, easing: 'cubic-bezier(.16,1,.3,1)' });
+        };
+        if (pre.decode) pre.decode().then(put, put); else put();
+      }
+      // farklı açılar: minik resme tıklayınca büyük görsel değişir
+      function pickView(k) {
+        slides[at].querySelectorAll('.mz-views button').forEach(function (x, j) { x.classList.toggle('on', j === k); x.setAttribute('aria-pressed', String(j === k)); });
+        var src = slides[at].querySelectorAll('.mz-views button')[k].getAttribute('data-src');
+        swap(slides[at].querySelector('img'), src);
+        if (box.open) fillBox(src);
+        setPlaying(false);
+      }
+      root.querySelectorAll('.mz-slide .mz-views').forEach(function (v) {
+        v.addEventListener('click', function (e) {
+          e.stopPropagation();
+          var b = e.target.closest('button'); if (b) pickView([].indexOf.call(v.children, b));
+        });
+      });
+
+      // büyük görünüm (tam ekran): tıklayınca yakınlaşır, fareyle gezilir
+      var box = $('mzBox'), bStage = $('mzBoxStage'), bImg = $('mzBoxImg'), foot = $('mzBoxFoot'), zoomed = false;
+      function origin(e) {
+        var q = bStage.getBoundingClientRect();
+        bImg.style.transformOrigin = ((e.clientX - q.left) / q.width * 100) + '% ' + ((e.clientY - q.top) / q.height * 100) + '%';
+      }
+      function zoom(v, e) { zoomed = v; if (v && e) origin(e); bStage.classList.toggle('zoomed', v); bImg.style.transform = v ? 'scale(2.4)' : ''; }
+      function fillBox(src) {
+        zoom(false);
+        var main = slides[at].querySelector('img'), views = slides[at].querySelector('.mz-views');
+        $('mzBoxTitle').textContent = texts[at].querySelector('h3').textContent;
+        bImg.alt = main.alt;
+        src = src || main.getAttribute('src');
+        if (bImg.getAttribute('src')) swap(bImg, src); else bImg.src = src;
+        foot.textContent = '';
+        if (views) {
+          var c = views.cloneNode(true); foot.appendChild(c);
+          c.addEventListener('click', function (e) { var b = e.target.closest('button'); if (b) pickView([].indexOf.call(c.children, b)); });
+        } else { foot.textContent = foot.getAttribute('data-hint'); }
+      }
+      function openBox() { setPlaying(false); bImg.removeAttribute('src'); fillBox(); box.showModal(); document.documentElement.style.overflow = 'hidden'; }
+      function step(k) { go(at + k); fillBox(); }
+      var swiped = false;
+      stage.addEventListener('click', function () { if (swiped) { swiped = false; return; } openBox(); });
+      $('mzBoxClose').addEventListener('click', function () { box.close(); });
+      box.addEventListener('close', function () { document.documentElement.style.overflow = ''; $('mzZoom').focus({ preventScroll: true }); });
+      $('mzBoxPrev').addEventListener('click', function (e) { e.stopPropagation(); step(-1); });
+      $('mzBoxNext').addEventListener('click', function (e) { e.stopPropagation(); step(1); });
+      box.addEventListener('keydown', function (e) { if (e.key === 'ArrowLeft') step(-1); if (e.key === 'ArrowRight') step(1); });
+      var bx = null, moved = false;
+      bStage.addEventListener('pointerdown', function (e) { bx = e.clientX; moved = false; });
+      bStage.addEventListener('pointermove', function (e) {
+        if (bx !== null && Math.abs(e.clientX - bx) > 8) moved = true;
+        if (zoomed) origin(e);
+      });
+      bStage.addEventListener('pointerup', function (e) {
+        var dx = bx === null ? 0 : e.clientX - bx; bx = null;
+        if (!zoomed && Math.abs(dx) > 50) step(dx < 0 ? 1 : -1);
+      });
+      bStage.addEventListener('click', function (e) { if (moved) { moved = false; return; } zoom(!zoomed, e); });
+      pauseBtn.addEventListener('click', function () { setPlaying(!playing); });
+
+      var x0 = null;
+      card.addEventListener('mouseenter', function () { hover = true; plan(); });
+      card.addEventListener('mouseleave', function () { hover = false; plan(); });
+      stage.addEventListener('touchstart', function (e) { x0 = e.touches[0].clientX; }, { passive: true });
+      stage.addEventListener('touchend', function (e) {
+        if (x0 === null) return;
+        var dx = e.changedTouches[0].clientX - x0; x0 = null;
+        if (Math.abs(dx) > 40) { swiped = true; setTimeout(function () { swiped = false; }, 400); go(at + (dx < 0 ? 1 : -1)); }
+      });
+      document.addEventListener('visibilitychange', plan);
+      if ('IntersectionObserver' in window) {
+        new IntersectionObserver(function (es) { seen = es[0].isIntersecting; plan(); }, { threshold: .3 }).observe(card);
+      } else { seen = true; }
+
+      var tabs = [$('mzTabM'), $('mzTabA')], panels = [$('mzPanelM'), $('mzPanelA')];
+      function tab(k, focus) {
+        tabs.forEach(function (b, j) { b.setAttribute('aria-selected', String(j === k)); b.tabIndex = j === k ? 0 : -1; panels[j].hidden = j !== k; });
+        if (focus) tabs[k].focus();
+        plan();
+      }
+      tabs.forEach(function (b, k) {
+        b.addEventListener('click', function () { tab(k); });
+        b.addEventListener('keydown', function (e) { if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') { e.preventDefault(); tab(1 - k, true); } });
+      });
+      setPlaying(playing);
+    })();
+  </script>
+</div>
