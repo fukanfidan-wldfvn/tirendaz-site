@@ -80,7 +80,14 @@ if (time(COPY) < Math.max(time(SRC), time(`${SRC}-wal`))) {
   const file = path.join('.git', 'info', 'exclude');
   const old = fs.existsSync(file) ? fs.readFileSync(file, 'utf8').split('# tirendaz-kullanilmayan')[0] : '';
   fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(file, `${old}# tirendaz-kullanilmayan\n/GUVENLIK_RAPORU.md\n${spare.join('\n')}\n`);
+  // Eski notlar, yapım araçları ve bir kez çalıştırılmış veritabanı betikleri depoda durmaz; bilgisayardan silinmez.
+  const LOCAL = ['/GUVENLIK_RAPORU.md', '/KALAN_ADIMLAR.md', '/.agents/', '/skills-lock.json', '/public/audit-urls.json', '/src/components/ContactDesign.astro', '/src/components/BowAnatomyInteractive.astro', '/src/db/original-media.json', '/src/db/*.mjs', '!/src/db/yonetici-ekle.mjs'];
+  fs.writeFileSync(file, `${old}# tirendaz-kullanilmayan\n${LOCAL.join('\n')}\n${spare.join('\n')}\n`);
+  const tracked = git(['ls-files', '-z', '-ci', `--exclude-from=${file.replace(/\\/g, '/')}`]).out.split('\0').filter((f) => f && !f.startsWith('public/uploads/'));
+  if (tracked.length) {
+    git(['rm', '-r', '-q', '--cached', '--', ...tracked]);
+    console.log(`  Eski ve gereksiz ${tracked.length} dosya GitHub'dan kaldırılacak (bilgisayarda kalır).`);
+  }
   if (spare.length) console.log(`  Kullanılmayan ${spare.length} deneme dosyası yüklenmeyecek.`);
 }
 

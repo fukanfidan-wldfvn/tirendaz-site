@@ -6,8 +6,7 @@
   "scripts": {
     "dev": "astro dev",
     "build": "astro build",
-    "preview": "node ./dist/server/entry.mjs",
-    "seed": "node ./src/db/seed.mjs"
+    "preview": "node ./dist/server/entry.mjs"
   },
   "dependencies": {
     "@astrojs/node": "^9.5.1",
